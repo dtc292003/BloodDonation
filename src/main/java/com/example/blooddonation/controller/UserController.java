@@ -32,23 +32,10 @@ public class UserController {
         return ResponseEntity.ok(userService.getUserResponse(id));
     }
 
-    //Create User
-    @PostMapping
-    public ResponseEntity<User> create(@RequestBody User user){
-        return ResponseEntity.ok(userService.createUser(user));
-    }
-
     //Update User
     @PutMapping("/{id}")
     public ResponseEntity<UserResponse> update(@PathVariable Integer id, @Valid @RequestBody UserUpdateRequest request){
         return ResponseEntity.ok(userService.updateUser(id,request));
-    }
-
-    //Delete User
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable Integer id){
-        userService.deleteUser(id);
-        return ResponseEntity.noContent().build();
     }
     //Find By Email
     @GetMapping("/search")
