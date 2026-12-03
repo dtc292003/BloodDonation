@@ -6,6 +6,7 @@ import com.example.blooddonation.service.RoleService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.example.blooddonation.exception.ResourceNotFoundException;
 
 import java.util.List;
 
@@ -26,7 +27,7 @@ public class RoleServiceImpl implements RoleService {
     @Override
     public Role getById(Integer id) {
         return roleRepo.findById(id)
-                .orElseThrow(() -> new RuntimeException(
+                .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy Role với ID: " + id
                 ));
     }
