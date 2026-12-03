@@ -12,41 +12,24 @@ import java.util.List;
 @RequestMapping("/api/roles")
 @RequiredArgsConstructor
 public class RoleController {
+
     private final RoleService roleService;
 
-    //Get All Role
-
+    // Get All Roles
     @GetMapping
-    public ResponseEntity<List<Role>> getAll(){
-        return ResponseEntity.ok(roleService.getAllRoles());
+    public ResponseEntity<List<Role>> getAll() {
+        return ResponseEntity.ok(
+                roleService.getAllRoles()
+        );
     }
 
-    //GetById Role
-
+    // Get Role By ID
     @GetMapping("/{id}")
-    public ResponseEntity<Role> getById(@PathVariable Integer id){
-        return ResponseEntity.ok(roleService.getById(id));
-    }
-
-    // Create Role
-
-    @PostMapping
-    public ResponseEntity<Role> create(@RequestBody Role role){
-        return ResponseEntity.ok(roleService.createRole(role));
-    }
-
-    // Update Role
-
-    @PutMapping("/{id}")
-    public ResponseEntity<Role> update(@PathVariable Integer id, @RequestBody Role role){
-        return ResponseEntity.ok(roleService.updateRole(id, role));
-    }
-
-    //Delete Role
-
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable Integer id){
-        roleService.deleteRole(id);
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<Role> getById(
+            @PathVariable Integer id
+    ) {
+        return ResponseEntity.ok(
+                roleService.getById(id)
+        );
     }
 }

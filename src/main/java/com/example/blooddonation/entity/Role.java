@@ -14,14 +14,18 @@ import lombok.Setter;
 @Entity
 @Table(name = "roles")
 public class Role {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "role_id")
     private Integer roleId;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "role_name", nullable = false, unique = true, length = 20)
+    @Column(
+            name = "role_name",
+            nullable = false,
+            unique = true,
+            length = 30
+    )
     private RoleName roleName;
-    @Column(name = "description", columnDefinition = "TEXT")
-    private String description;
 }
