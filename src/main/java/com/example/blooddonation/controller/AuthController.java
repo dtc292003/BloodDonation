@@ -1,11 +1,10 @@
 package com.example.blooddonation.controller;
 
 import com.example.blooddonation.dto.*;
-import com.example.blooddonation.repository.RefreshTokenRepository;
 import com.example.blooddonation.service.AuthService;
 
 import com.example.blooddonation.service.EmailOtpService;
-import com.example.blooddonation.service.EmailService;
+import com.example.blooddonation.service.PasswordResetService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -23,7 +22,7 @@ import java.util.Map;
 public class AuthController {
     private final AuthService authService;
     private final EmailOtpService emailOtpService;
-
+    private final PasswordResetService passwordResetService;
     @PostMapping("/register")
     public ResponseEntity<RegisterResponse> register(@Valid @RequestBody RegisterRequest request){
         return ResponseEntity.status(HttpStatus.CREATED).body(authService.register(request));
@@ -60,6 +59,14 @@ public class AuthController {
         return ResponseEntity.ok(response);
     }
 
+    @PostMapping("/change-temporary-password")
+    public ResponseEntity<Map<String, String>> changeTemporaryPassword(
+            @Valid @RequestBody ChangeTemporaryPasswordRequest request) {
+        authService.changeTemporaryPassword(request);
+        return ResponseEntity.ok(Map.of(
+                "message", "Đổi mật khẩu thành công. Vui lòng đăng nhập lại."));
+    }
+
     @PostMapping("/refresh")
     public ResponseEntity<LoginResponse> refresh(
             @Valid @RequestBody RefreshTokenRequest request
@@ -74,4 +81,34 @@ public class AuthController {
         return ResponseEntity.ok(Map.of("message", "Đăng xuất thành công"));
     }
 
+    //Forgot Password
+    @PostMapping("/forgot-password")
+    public ResponseEntity<Map<String, String>> forgotPassword(
+            @Valid @RequestBody ForgotPasswordRequest request
+    ) {
+        passwordResetService.forgotPassword(request);
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "message",
+                        "Nếu email hợp lệ và đủ điều kiện, " +
+                                "hệ thống sẽ gửi mã OTP đặt lại mật khẩu."
+                )
+        );
+    }
+
+    //Reset Password
+    @PostMapping("/reset-password")
+    public ResponseEntity<Map<String, String>> resetPassword(
+            @Valid @RequestBody ResetPasswordRequest request
+    ) {
+        passwordResetService.resetPassword(request);
+
+        return ResponseEntity.ok(
+                Map.of(
+                        "message",
+                        "Đặt lại mật khẩu thành công."
+                )
+        );
+    }
 }

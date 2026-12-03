@@ -17,6 +17,10 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Inte
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
+    // Đọc ID chủ sở hữu trước khi khóa USER rồi khóa RefreshToken.
+    @Query("SELECT rt.user.userId FROM RefreshToken rt WHERE rt.tokenHash = :tokenHash")
+    Optional<Integer> findOwnerIdByTokenHash(@Param("tokenHash") String tokenHash);
+
     @Modifying
     @Query("""
     UPDATE RefreshToken rt

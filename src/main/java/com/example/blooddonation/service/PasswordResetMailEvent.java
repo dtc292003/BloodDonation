@@ -1,2 +1,11 @@
-package com.example.blooddonation.service;public class PasswordResetMailEvent {
+package com.example.blooddonation.service;
+
+public record PasswordResetMailEvent(
+        String toEmail,
+        String otp
+) {
+    @Override
+    public String toString(){
+        return "PasswordResetMailEvent[redacted]";
+    }
 }

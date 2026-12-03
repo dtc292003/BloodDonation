@@ -1,4 +1,3 @@
-
 package com.example.blooddonation.dto;
 
 import com.example.blooddonation.enums.Gender;
@@ -16,6 +15,7 @@ public record RegisterRequest(
 
         @NotBlank(message = "Email không được để trống")
         @Email(message = "Email không đúng định dạng")
+        @Size(max = 255, message = "Email tối đa 255 ký tự")
         String email,
 
         @NotBlank(message = "Mật khẩu không được để trống")
@@ -24,6 +24,7 @@ public record RegisterRequest(
         String password,
 
         @NotBlank(message = "Số điện thoại không được để trống")
+        @Size(max = 20, message = "Số điện thoại tối đa 20 ký tự")
         String phoneNumber,
 
         @NotNull(message = "Ngày sinh không được để trống")
@@ -33,8 +34,14 @@ public record RegisterRequest(
         @NotNull(message = "Giới tính không được để trống")
         Gender gender,
 
+        @Size(max = 255, message = "Địa chỉ tối đa 255 ký tự")
         String address,
 
         @NotNull(message = "Vui lòng chọn loại tài khoản")
         RoleName roleName
-) {}
+) {
+        @Override
+        public String toString() {
+                return "RegisterRequest[redacted]";
+        }
+}
