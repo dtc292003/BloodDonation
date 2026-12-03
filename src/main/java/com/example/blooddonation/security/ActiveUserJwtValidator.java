@@ -1,4 +1,3 @@
-
 package com.example.blooddonation.security;
 
 import com.example.blooddonation.entity.User;
@@ -25,23 +24,28 @@ public class ActiveUserJwtValidator
     @Override
     public OAuth2TokenValidatorResult validate(Jwt jwt) {
 
-        // Chỉ chấp nhận Access Token
-        if (!"access".equals(
-                jwt.getClaimAsString("token_type")
-        )) {
+        // 1. Chỉ chấp nhận Access Token có thời hạn.
+        // JwtConfig kiểm tra chữ ký, issuer và thời gian hợp lệ.
+        if (jwt.getExpiresAt() == null
+                || !"access".equals(jwt.getClaims().get("token_type"))) {
             return invalid();
         }
 
-        // Lấy User ID từ JWT subject
+        // 2. Lấy UserID từ JWT subject
         Integer userId;
 
         try {
             userId = Integer.valueOf(jwt.getSubject());
+
+            if (userId <= 0 || !userId.toString().equals(jwt.getSubject())) {
+                return invalid();
+            }
+
         } catch (NumberFormatException ex) {
             return invalid();
         }
 
-        // Kiểm tra người dùng có tồn tại
+        // 3. Kiểm tra tài khoản tồn tại
         Optional<User> optionalUser =
                 userRepo.findByIdWithRole(userId);
 
@@ -51,33 +55,41 @@ public class ActiveUserJwtValidator
 
         User user = optionalUser.get();
 
-        // Email phải được xác minh
+        // 4. Email phải được xác minh
         if (!Boolean.TRUE.equals(
                 user.getEmailVerified()
         )) {
             return invalid();
         }
 
-        // Tài khoản phải ACTIVE
+        // 5. Tài khoản phải ACTIVE
         if (user.getUserStatus() != UserStatus.ACTIVE) {
             return invalid();
         }
 
-        // Kiểm tra Role hiện tại trong MySQL
+        // 6. Không cho phép sử dụng JWT
+        // khi chưa hoàn thành đổi mật khẩu tạm
+        if (user.isMustChangePassword()) {
+            return invalid();
+        }
+
+        // 7. Kiểm tra Role hiện tại
         if (user.getRole() == null ||
                 user.getRole().getRoleName() == null) {
+
             return invalid();
         }
 
-        String currentRole =
-                user.getRole().getRoleName().name();
+        RoleName currentRole =
+                user.getRole().getRoleName();
 
-        String tokenRole =
-                jwt.getClaimAsString("role");
+        Object tokenRole = jwt.getClaims().get("role");
 
-        if (!currentRole.equals(tokenRole)) {
+        if (!currentRole.name().equals(tokenRole)) {
             return invalid();
         }
+
+        // 8. Kiểm tra TokenVersion
         Object tokenVersionClaim =
                 jwt.getClaim("token_version");
 
@@ -85,25 +97,32 @@ public class ActiveUserJwtValidator
             return invalid();
         }
 
-        if (version.intValue() != user.getTokenVersion()) {
+        if (version.longValue() != user.getTokenVersion()
+                || version.doubleValue() != user.getTokenVersion()) {
             return invalid();
         }
 
-        if(user.getRole().getRoleName() == RoleName.MEDICAL) {
-            if(user.getMedicalUnit() == null || user.getMedicalUnit().getApprovalStatus() != ApprovalStatus.APPROVED){
+        // 9. Kiểm tra đơn vị y tế
+        if (currentRole == RoleName.MEDICAL) {
+
+            if (user.getMedicalUnit() == null ||
+                    user.getMedicalUnit().getApprovalStatus()
+                            != ApprovalStatus.APPROVED) {
+
                 return invalid();
             }
         }
 
-        // JWT hợp lệ
+        // 10. JWT hợp lệ
         return OAuth2TokenValidatorResult.success();
     }
 
+    // Trả về lỗi JWT không hợp lệ
     private OAuth2TokenValidatorResult invalid() {
 
         OAuth2Error error = new OAuth2Error(
                 "invalid_token",
-                "Access Token khong con hop le",
+                "Access Token không còn hợp lệ",
                 null
         );
 

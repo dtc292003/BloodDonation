@@ -1,6 +1,6 @@
-
 package com.example.blooddonation.config;
 
+import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -10,6 +10,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.expression.WebExpressionAuthorizationManager;
 
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
@@ -29,23 +30,24 @@ public class SecurityConfig {
     ) throws Exception {
 
         http
-                // 1. Cho phép React Web gọi Backend
                 .cors(Customizer.withDefaults())
 
-                // 2. REST API sử dụng JWT Bearer Token
                 .csrf(AbstractHttpConfigurer::disable)
 
-                // 3. Không sử dụng HTTP Session
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS
                         )
                 )
 
-                // 4. Phân quyền API
                 .authorizeHttpRequests(auth -> auth
 
-                        // Swagger
+                        // ERROR DISPATCH
+                        .dispatcherTypeMatchers(
+                                DispatcherType.ERROR
+                        ).permitAll()
+
+                        // SWAGGER
                         .requestMatchers(
                                 "/swagger-ui/**",
                                 "/swagger-ui.html",
@@ -53,7 +55,7 @@ public class SecurityConfig {
                                 "/v3/api-docs/**"
                         ).permitAll()
 
-                        // Authentication API công khai
+                        // AUTH - PUBLIC API
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/auth/register",
@@ -62,26 +64,85 @@ public class SecurityConfig {
                                 "/api/auth/resend-otp",
                                 "/api/auth/login",
                                 "/api/auth/refresh",
-                                "/api/auth/logout"
+                                "/api/auth/logout",
+                                "/api/auth/forgot-password",
+                                "/api/auth/reset-password",
+                                "/api/auth/change-temporary-password"
                         ).permitAll()
 
-                        // Role: ADMIN
-                        .requestMatchers("/api/roles/**")
-                        .hasRole("ADMIN")
+                        // ROLE
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/roles",
+                                "/api/roles/{id}"
+                        ).hasRole("ADMIN")
 
-                        // User: ADMIN
-                        .requestMatchers("/api/users/**")
-                        .hasRole("ADMIN")
+                        .requestMatchers(
+                                "/api/roles/**"
+                        ).denyAll()
 
-                        // Medical Unit: ADMIN
-                        .requestMatchers("/api/medical-units/**")
-                        .hasRole("ADMIN")
+                        // USER - ADMIN MANAGEMENT
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/users",
+                                "/api/users/search"
+                        ).hasRole("ADMIN")
 
-                        // Các API khác phải đăng nhập
-                        .anyRequest().authenticated()
+                        .requestMatchers(
+                                HttpMethod.PATCH,
+                                "/api/users/{id}/status"
+                        ).hasRole("ADMIN")
+
+                        // USER - VIEW PROFILE
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/users/{id}"
+                        ).access(
+                                new WebExpressionAuthorizationManager(
+                                        "isAuthenticated() and " +
+                                                "(hasRole('ADMIN') or " +
+                                                "#id == authentication.name)"
+                                )
+                        )
+
+                        // USER - UPDATE OWN PROFILE
+                        .requestMatchers(
+                                HttpMethod.PUT,
+                                "/api/users/{id}"
+                        ).access(
+                                new WebExpressionAuthorizationManager(
+                                        "isAuthenticated() and " +
+                                                "#id == authentication.name"
+                                )
+                        )
+
+                        // Block remaining User APIs
+                        .requestMatchers(
+                                "/api/users/**"
+                        ).denyAll()
+
+                        // MEDICAL UNIT - tạm thời chỉ ADMIN.
+                        // Module 02 sẽ thay bằng Permission + kiểm tra phạm vi.
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/medical-units/pending",
+                                "/api/medical-units/{id}"
+                        ).hasRole("ADMIN")
+
+                        .requestMatchers(
+                                HttpMethod.PATCH,
+                                "/api/medical-units/{id}/approval"
+                        ).hasRole("ADMIN")
+
+                        .requestMatchers(
+                                "/api/medical-units/**"
+                        ).denyAll()
+
+                        // Deny APIs without authorization rules
+                        .anyRequest().denyAll()
                 )
 
-                // 5. Xác thực JWT Bearer Token
+                // JWT RESOURCE SERVER
                 .oauth2ResourceServer(oauth2 ->
                         oauth2.jwt(jwt ->
                                 jwt.jwtAuthenticationConverter(
@@ -93,19 +154,16 @@ public class SecurityConfig {
         return http.build();
     }
 
-    // 6. Ánh xạ Role từ JWT
+    // CONVERT JWT ROLE TO AUTHORITY
     @Bean
-    public JwtAuthenticationConverter jwtAuthenticationConverter() {
+    public JwtAuthenticationConverter
+    jwtAuthenticationConverter() {
 
         JwtGrantedAuthoritiesConverter rolesConverter =
                 new JwtGrantedAuthoritiesConverter();
 
-        // Đọc claim "role"
         rolesConverter.setAuthoritiesClaimName("role");
 
-        // USER    -> ROLE_USER
-        // MEDICAL -> ROLE_MEDICAL
-        // ADMIN   -> ROLE_ADMIN
         rolesConverter.setAuthorityPrefix("ROLE_");
 
         JwtAuthenticationConverter converter =
@@ -118,18 +176,18 @@ public class SecurityConfig {
         return converter;
     }
 
-    // 7. Cấu hình CORS cho React Frontend
+    // CORS CONFIGURATION
     @Bean
-    public CorsConfigurationSource corsConfigurationSource() {
+    public CorsConfigurationSource
+    corsConfigurationSource() {
 
-        CorsConfiguration config = new CorsConfiguration();
+        CorsConfiguration config =
+                new CorsConfiguration();
 
-        // React + Vite
         config.setAllowedOrigins(
                 List.of("http://localhost:5173")
         );
 
-        // Các phương thức HTTP được phép
         config.setAllowedMethods(
                 List.of(
                         "GET",
@@ -141,7 +199,6 @@ public class SecurityConfig {
                 )
         );
 
-        // Các header được phép gửi
         config.setAllowedHeaders(
                 List.of(
                         "Authorization",
@@ -149,13 +206,11 @@ public class SecurityConfig {
                 )
         );
 
-        // Hiện tại sử dụng JWT Bearer, không dùng cookie
         config.setAllowCredentials(false);
 
         UrlBasedCorsConfigurationSource source =
                 new UrlBasedCorsConfigurationSource();
 
-        // Áp dụng cho toàn bộ API
         source.registerCorsConfiguration("/**", config);
 
         return source;
