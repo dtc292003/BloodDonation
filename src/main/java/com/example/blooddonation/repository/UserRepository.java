@@ -1,6 +1,8 @@
 package com.example.blooddonation.repository;
 
 import com.example.blooddonation.entity.User;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -24,6 +26,15 @@ public interface UserRepository extends JpaRepository<User, Integer> {
             @Param("userId") Integer userId
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.email = :email")
+    Optional<User> findByEmailForUpdate(@Param("email") String email);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.userId = :id")
+    Optional<User> findByIdForUpdate(@Param("id") Integer id);
+
+    // Chỉ tìm tài khoản MEDICAL sở hữu đơn vị, không tìm STAFF.
     List<User> findByMedicalUnit_MedicalUnitId(
             Integer medicalUnitId
     );
