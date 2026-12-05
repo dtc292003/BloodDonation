@@ -1,4 +1,3 @@
-
 package com.example.blooddonation.entity;
 
 import jakarta.persistence.*;
@@ -20,28 +19,20 @@ public class MedicalVerificationDocument {
     @Column(name = "document_id")
     private Integer documentId;
 
-    @OneToOne(fetch = FetchType.LAZY)
-    @JoinColumn(
-            name = "medical_unit_id",
-            nullable = false,
-            unique = true
-    )
-    private MedicalUnit medicalUnit;
+    @Column(name = "document_type", nullable = false, length = 50)
+    private String documentType;
 
-    @Column(name = "content_type", nullable = false, length = 50)
-    private String contentType;
+    @Column(name = "file_name", nullable = false, length = 255)
+    private String fileName;
 
-    @Column(name = "size_bytes", nullable = false)
-    private Long sizeBytes;
-
-    @Lob
-    @Column(
-            name = "file_data",
-            nullable = false,
-            columnDefinition = "LONGBLOB"
-    )
-    private byte[] fileData;
+    @Column(name = "file_url", nullable = false, length = 500, unique = true)
+    private String fileUrl;
 
     @Column(name = "uploaded_at", nullable = false)
     private LocalDateTime uploadedAt;
+
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "medical_unit_id", nullable = false)
+    private MedicalUnit medicalUnit;
 }

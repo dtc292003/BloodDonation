@@ -13,6 +13,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
@@ -31,13 +33,13 @@ public class MedicalRegistrationController {
             MedicalRegisterRequest request,
 
             @RequestPart("document")
-            MultipartFile document
+            List<MultipartFile> documents
     ) {
 
         MedicalRegisterResponse response =
-                medicalRegistrationService.registerWithDocument(
+                medicalRegistrationService.registerWithDocuments(
                         request,
-                        document
+                        documents
                 );
 
         return ResponseEntity
