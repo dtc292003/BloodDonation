@@ -62,7 +62,8 @@ class DonationEventApprovalFoundationTest {
         User medical = new User(); medical.setUserId(44); unit.setUser(medical);
         d.setMedicalUnit(unit);
         DonationLocation location = new DonationLocation(); location.setLocationId(9);
-        location.setIsActive(true); d.setLocation(location);
+        location.setLocationStatus(LocationStatus.ACTIVE);
+        d.setLocation(location);
         LocalDateTime start = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3);
         d.setStartDateTime(start); d.setEndDateTime(start.plusHours(4));
         d.setRegistrationOpenAt(start.minusDays(2)); d.setRegistrationCloseAt(start.minusDays(1));

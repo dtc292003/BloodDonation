@@ -14,17 +14,18 @@ import com.example.blooddonation.enums.CheckInStatus;
 import com.example.blooddonation.enums.EventApprovalStatus;
 import com.example.blooddonation.enums.EventRegistrationStatus;
 import com.example.blooddonation.enums.EventStatus;
+import com.example.blooddonation.enums.LocationStatus;
 import com.example.blooddonation.enums.PermissionCode;
 import com.example.blooddonation.enums.RoleName;
 import com.example.blooddonation.enums.UserStatus;
 import com.example.blooddonation.repository.DonationEventRepository;
+import com.example.blooddonation.repository.DonationLocationRepository;
 import com.example.blooddonation.repository.EventRegistrationRepository;
 import com.example.blooddonation.repository.EventTimeSlotRepository;
 import com.example.blooddonation.repository.UserRepository;
 import com.example.blooddonation.security.AccountOperationalPolicy;
 import com.example.blooddonation.service.DonationEventService;
 import com.example.blooddonation.service.PermissionService;
-import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -47,7 +48,7 @@ public class DonationEventServiceImpl implements DonationEventService {
 
     private final DonationEventRepository eventRepo;
     private final UserRepository userRepo;
-    private final EntityManager entityManager;
+    private final DonationLocationRepository locationRepo;
     private final EventRegistrationRepository registrationRepo;
     private final EventTimeSlotRepository slotRepo;
     private final PermissionService permissionService;
@@ -64,7 +65,7 @@ public class DonationEventServiceImpl implements DonationEventService {
         validateEventRequest(request);
 
         MedicalUnit medicalUnit = unitOf(actor);
-        DonationLocation location = getValidLocation(request.locationId(), medicalUnit);
+        DonationLocation location = getValidLocation(request.locationId());
 
         DonationEvent event = new DonationEvent();
         event.setMedicalUnit(medicalUnit);
@@ -174,7 +175,7 @@ public class DonationEventServiceImpl implements DonationEventService {
                 startDateTime, endDateTime,
                 registrationOpenAt, registrationCloseAt, capacity));
 
-        DonationLocation location = getValidLocation(locationId, unitOf(actor));
+        DonationLocation location = getValidLocation(locationId);
 
         // --- Kiểm tra các slot đã tạo ---
         // Phải kiểm tra các slot đã tạo trước khi thay đổi giờ/capacity sự kiện.
@@ -333,24 +334,20 @@ public class DonationEventServiceImpl implements DonationEventService {
     // Validate
     // =====================================================================
 
-    private DonationLocation getValidLocation(Integer locationId, MedicalUnit medicalUnit) {
+    private DonationLocation getValidLocation(Integer locationId) {
         validateId(locationId, "Location ID");
 
-        DonationLocation location = entityManager.find(DonationLocation.class, locationId);
-        if (location == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
-                    "Không tìm thấy địa điểm tổ chức");
-        }
-        if (!Boolean.TRUE.equals(location.getIsActive())) {
+        DonationLocation location = locationRepo.findById(locationId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Không tìm thấy địa điểm tổ chức"));
+
+        if (location.getLocationStatus() != LocationStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Địa điểm tổ chức không còn hoạt động");
         }
-        if (location.getMedicalUnit() != null
-                && !location.getMedicalUnit().getMedicalUnitId()
-                .equals(medicalUnit.getMedicalUnitId())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
-                    "Bạn không có quyền sử dụng địa điểm này");
-        }
+
+        // Danh mục dùng chung: không kiểm tra owner MedicalUnit của địa điểm.
+        // Quyền quản lý sự kiện vẫn được kiểm tra ở getCurrentEventManager/validateEventOwnership.
         return location;
     }
 

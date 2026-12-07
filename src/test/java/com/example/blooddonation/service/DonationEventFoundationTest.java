@@ -5,7 +5,6 @@ import com.example.blooddonation.entity.*;
 import com.example.blooddonation.enums.*;
 import com.example.blooddonation.repository.*;
 import com.example.blooddonation.service.impl.DonationEventServiceImpl;
-import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,7 +27,7 @@ import static org.mockito.Mockito.*;
 class DonationEventFoundationTest {
     @Mock DonationEventRepository eventRepo;
     @Mock UserRepository userRepo;
-    @Mock EntityManager entityManager;
+    @Mock DonationLocationRepository locationRepo;
     @Mock EventRegistrationRepository registrationRepo;
     @Mock EventTimeSlotRepository slotRepo;
     @Mock PermissionService permissionService;
@@ -41,7 +40,7 @@ class DonationEventFoundationTest {
     private User actor(RoleName roleName) {
         Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "none")
                 .subject(String.valueOf(UID)).build();
-        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt,java.util.List.of()));
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt, java.util.List.of()));
         Role role = new Role(); role.setRoleName(roleName);
         User user = new User(); user.setUserId(UID); user.setRole(role);
         user.setUserStatus(UserStatus.ACTIVE); user.setEmailVerified(true);
@@ -68,8 +67,8 @@ class DonationEventFoundationTest {
 
     private void mockLocationAndSave() {
         DonationLocation location = new DonationLocation(); location.setLocationId(LOCATION);
-        location.setIsActive(true);
-        when(entityManager.find(DonationLocation.class, LOCATION)).thenReturn(location);
+        location.setLocationStatus(LocationStatus.ACTIVE);
+        when(locationRepo.findById(LOCATION)).thenReturn(Optional.of(location));
         when(eventRepo.saveAndFlush(any(DonationEvent.class))).thenAnswer(i -> {
             DonationEvent event = i.getArgument(0); event.setEventId(20); return event;
         });
@@ -101,14 +100,14 @@ class DonationEventFoundationTest {
         when(permissionService.hasPermission(UID, PermissionCode.STAFF_MANAGE_EVENTS)).thenReturn(false);
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
                 () -> service.createEvent(request())).getStatusCode());
-        verifyNoInteractions(eventRepo, entityManager);
+        verifyNoInteractions(eventRepo, locationRepo);
     }
 
     @Test void citizenCannotManageEvent() {
         actor(RoleName.USER);
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
                 () -> service.createEvent(request())).getStatusCode());
-        verifyNoInteractions(eventRepo, entityManager, permissionService);
+        verifyNoInteractions(eventRepo, locationRepo, permissionService);
     }
 
     @Test void inactiveMedicalUnitCannotCreate() {
@@ -116,7 +115,7 @@ class DonationEventFoundationTest {
         medical.getMedicalUnit().setMedicalUnitStatus(MedicalUnitStatus.INACTIVE);
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
                 () -> service.createEvent(request())).getStatusCode());
-        verifyNoInteractions(eventRepo, entityManager);
+        verifyNoInteractions(eventRepo, locationRepo);
     }
 
     @Test void otherUnitCannotReadEvent() {
@@ -132,6 +131,34 @@ class DonationEventFoundationTest {
         User staff = actor(RoleName.STAFF); staff.setMustChangePassword(true);
         assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
                 () -> service.createEvent(request())).getStatusCode());
-        verifyNoInteractions(eventRepo, entityManager, permissionService);
+        verifyNoInteractions(eventRepo, locationRepo, permissionService);
+    }
+
+    @Test void medicalOfAnotherUnitCanUseSharedLocation() {
+        User medical = actor(RoleName.MEDICAL);
+        medical.getMedicalUnit().setMedicalUnitId(99);
+        mockLocationAndSave();
+        DonationEventResponse result = service.createEvent(request());
+        assertEquals(99, result.medicalUnitId());
+        assertEquals(LOCATION, result.locationId());
+    }
+
+    @Test void inactiveLocationCannotBeSelected() {
+        actor(RoleName.MEDICAL);
+        DonationLocation location = new DonationLocation();
+        location.setLocationId(LOCATION);
+        location.setLocationStatus(LocationStatus.INACTIVE);
+        when(locationRepo.findById(LOCATION)).thenReturn(Optional.of(location));
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ResponseStatusException.class,
+                () -> service.createEvent(request())).getStatusCode());
+        verifyNoInteractions(eventRepo);
+    }
+
+    @Test void unknownLocationCannotBeSelected() {
+        actor(RoleName.MEDICAL);
+        when(locationRepo.findById(LOCATION)).thenReturn(Optional.empty());
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                () -> service.createEvent(request())).getStatusCode());
+        verifyNoInteractions(eventRepo);
     }
 }

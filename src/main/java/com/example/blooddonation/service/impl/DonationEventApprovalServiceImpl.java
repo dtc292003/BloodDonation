@@ -127,7 +127,7 @@ public class DonationEventApprovalServiceImpl implements DonationEventApprovalSe
 
         // 3. Địa điểm (legacy đến 04.3)
         DonationLocation location = event.getLocation();
-        if (location == null || !Boolean.TRUE.equals(location.getIsActive())) {
+        if (location == null || location.getLocationStatus() != LocationStatus.ACTIVE) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Địa điểm tổ chức không hợp lệ hoặc đã ngừng hoạt động");
         }
