@@ -1,21 +1,27 @@
 package com.example.blooddonation.entity;
 
+import com.example.blooddonation.enums.*;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
-import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
-import com.example.blooddonation.enums.*;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 @Getter
 @Setter
 @NoArgsConstructor
 @Entity
-@Table(name = "blood_request",
-       indexes = {@Index(name = "idx_blood_request_created_by_user_id", columnList = "created_by_user_id"), @Index(name = "idx_blood_request_medical_unit_id", columnList = "medical_unit_id")})
+@Table(
+        name = "blood_request",
+        indexes = {
+                @Index(name = "idx_blood_request_citizen_id", columnList = "citizen_id"),
+                @Index(name = "idx_blood_request_medical_unit_id", columnList = "medical_unit_id")
+        }
+)
 public class BloodRequest {
 
     @Id
@@ -23,15 +29,7 @@ public class BloodRequest {
     @Column(name = "request_id")
     private Integer requestId;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "created_by_user_id", nullable = false, unique = false,
-                foreignKey = @ForeignKey(name = "fk_blood_request_created_by_user"))
-    private User createdByUser;
-
-    @ManyToOne(fetch = FetchType.LAZY, optional = true)
-    @JoinColumn(name = "medical_unit_id", nullable = true, unique = false,
-                foreignKey = @ForeignKey(name = "fk_blood_request_medical_unit"))
-    private MedicalUnit medicalUnit;
+    // ===== Nhóm máu cần =====
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
@@ -46,6 +44,8 @@ public class BloodRequest {
     @Column(name = "required_donors", nullable = false)
     private Integer requiredDonors;
 
+    // ===== Cơ sở / vị trí =====
+
     @Column(name = "facility_name", nullable = false, length = 150)
     private String facilityName;
 
@@ -57,6 +57,8 @@ public class BloodRequest {
 
     @Column(name = "longitude", precision = 10, scale = 7)
     private BigDecimal longitude;
+
+    // ===== Nội dung / trạng thái =====
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
@@ -76,6 +78,8 @@ public class BloodRequest {
     @Column(name = "publish_status", nullable = false, length = 20)
     private PublishStatus publishStatus = PublishStatus.DRAFT;
 
+    // ===== Thời gian =====
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -85,16 +89,38 @@ public class BloodRequest {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
+    // ===== Relationships =====
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "citizen_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_blood_request_citizen")
+    )
+    private Citizen citizen;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "medical_unit_id",
+            foreignKey = @ForeignKey(name = "fk_blood_request_medical_unit")
+    )
+    private MedicalUnit medicalUnit;
+
+    // ===== Lifecycle callbacks =====
+
     @PrePersist
     protected void onCreate() {
         LocalDateTime now = LocalDateTime.now();
-        if (createdAt == null) createdAt = now;
-        if (updatedAt == null) updatedAt = now;
+        if (createdAt == null) {
+            createdAt = now;
+        }
+        if (updatedAt == null) {
+            updatedAt = now;
+        }
     }
 
     @PreUpdate
     protected void onUpdate() {
         updatedAt = LocalDateTime.now();
     }
-
 }
