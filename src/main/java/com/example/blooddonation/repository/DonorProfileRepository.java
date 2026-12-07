@@ -9,9 +9,7 @@ import java.util.Optional;
 @Repository
 public interface DonorProfileRepository extends JpaRepository<DonorProfile, Integer> {
 
-    //Find DonorProfile By UserID
-    Optional<DonorProfile> findByUser_UserId(Integer userId);
+    Optional<DonorProfile> findByCitizen_CitizenId(Integer citizenId);
 
-    //Check new DonorProfile
-    boolean existsByUser_UserId(Integer userId);
+    boolean existsByCitizen_CitizenId(Integer citizenId);
 }

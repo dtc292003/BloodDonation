@@ -1,11 +1,13 @@
 package com.example.blooddonation.service.impl;
 
 import com.example.blooddonation.dto.*;
+import com.example.blooddonation.entity.Citizen;
 import com.example.blooddonation.entity.DonorProfile;
 import com.example.blooddonation.entity.User;
 import com.example.blooddonation.enums.*;
 import com.example.blooddonation.exception.DuplicateResourceException;
 import com.example.blooddonation.exception.ResourceNotFoundException;
+import com.example.blooddonation.repository.CitizenRepository;
 import com.example.blooddonation.repository.DonorProfileRepository;
 import com.example.blooddonation.repository.UserRepository;
 import com.example.blooddonation.service.DonorProfileService;
@@ -31,21 +33,22 @@ public class DonorProfileServiceImpl implements DonorProfileService {
             "A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-");
     private final DonorProfileRepository donorProfileRepo;
     private final UserRepository userRepo;
+    private final CitizenRepository citizenRepo;
     private final DonationCooldownService cooldownService;
 
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public DonorProfileResponse createDonorProfile(Integer userId, CreateDonorProfileRequest request) {
-        User user = requireUser(userId, true);
+        Citizen citizen = requireCitizen(userId, true);
         if (request == null) throw bad("Thiếu dữ liệu hồ sơ");
-        if (donorProfileRepo.existsByUser_UserId(userId)) {
+        if (donorProfileRepo.existsByCitizen_CitizenId(citizen.getCitizenId())) {
             throw new DuplicateResourceException("Người dùng đã có hồ sơ người hiến");
         }
         validateMeasure(request.height(), "Chiều cao");
         validateMeasure(request.weight(), "Cân nặng");
         validateHistory(request.selfReportedLastDonationDate(), request.selfReportedDonationType());
         DonorProfile donor = new DonorProfile();
-        donor.setUser(user);
+        donor.setCitizen(citizen);
         donor.setHeight(request.height());
         donor.setWeight(request.weight());
         setSelfReportedBloodType(donor, normalizeBloodType(request.bloodTypeName()));
@@ -62,8 +65,8 @@ public class DonorProfileServiceImpl implements DonorProfileService {
     @Override
     @Transactional(readOnly = true)
     public DonorProfileResponse getMyDonorProfile(Integer userId) {
-        requireUser(userId, false);
-        DonorProfile donor = loadDonor(userId);
+        Citizen citizen = requireCitizen(userId, false);
+        DonorProfile donor = loadDonor(citizen.getCitizenId());
         // GET đọc trạng thái mới nhất, không ghi DB trong transaction read-only.
         return toResponse(donor, cooldownService.assess(donor));
     }
@@ -71,8 +74,8 @@ public class DonorProfileServiceImpl implements DonorProfileService {
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public DonorProfileResponse updateDonorProfile(Integer userId, UpdateDonorProfileRequest request) {
-        requireUser(userId, true);
-        DonorProfile donor = loadDonor(userId);
+        Citizen citizen = requireCitizen(userId, true);
+        DonorProfile donor = loadDonor(citizen.getCitizenId());
         if (request == null) throw bad("Thiếu dữ liệu cập nhật");
         boolean clearBlood = Boolean.TRUE.equals(request.clearBloodType());
         boolean clearHistory = Boolean.TRUE.equals(request.clearSelfReportedHistory());
@@ -138,8 +141,14 @@ public class DonorProfileServiceImpl implements DonorProfileService {
         return user;
     }
 
-    private DonorProfile loadDonor(Integer userId) {
-        return donorProfileRepo.findByUser_UserId(userId)
+    private Citizen requireCitizen(Integer userId, boolean write) {
+        User user = requireUser(userId, write);
+        return citizenRepo.findByUser_UserId(user.getUserId())
+                .orElseThrow(() -> new IllegalStateException("Tài khoản USER chưa có hồ sơ CITIZEN"));
+    }
+
+    private DonorProfile loadDonor(Integer citizenId) {
+        return donorProfileRepo.findByCitizen_CitizenId(citizenId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bạn chưa đăng ký làm người hiến máu"));
     }
 
@@ -178,7 +187,7 @@ public class DonorProfileServiceImpl implements DonorProfileService {
     }
 
     private DonorProfileResponse toResponse(DonorProfile d, DonationCooldownPolicy.Assessment assessment) {
-        return new DonorProfileResponse(d.getDonorProfileId(), d.getUser().getUserId(),
+        return new DonorProfileResponse(d.getDonorProfileId(), d.getCitizen().getUser().getUserId(),
                 d.getBloodTypeName(), d.getBloodTypeSource(), d.getBloodTypeUpdatedAt(),
                 d.getHeight(), d.getWeight(), assessment == null ? d.getDonorStatus() : assessment.officialStatus(),
                 Boolean.TRUE.equals(d.getAvailableForMatching()),

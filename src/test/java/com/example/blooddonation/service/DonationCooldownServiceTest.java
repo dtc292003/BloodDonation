@@ -26,13 +26,24 @@ class DonationCooldownServiceTest {
     private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
     private DonorProfile donor(Integer id) {
         User u = new User(); u.setUserId(34);
-        DonorProfile d = new DonorProfile(); d.setDonorProfileId(id); d.setUser(u);
+        Citizen citizen = new Citizen();
+        citizen.setCitizenId(4);
+        citizen.setUser(u);
+        DonorProfile d = new DonorProfile();
+        d.setDonorProfileId(id);
+        d.setCitizen(citizen);
         d.setDonorStatus(DonorStatus.AVAILABLE); d.setAvailableForMatching(true);
         return d;
     }
     @Test void invalidId() {
         assertThrows(IllegalArgumentException.class, () -> service.checkCooldown(null));
         assertThrows(IllegalArgumentException.class, () -> service.checkCooldown(0));
+        verifyNoInteractions(donationRecordRepo, donorProfileRepo, healthScreeningRepo);
+    }
+    @Test void missingCitizenIsRejectedBeforeHistoryQueries() {
+        DonorProfile d = donor(1);
+        d.setCitizen(null);
+        assertThrows(IllegalArgumentException.class, () -> service.assess(d));
         verifyNoInteractions(donationRecordRepo, donorProfileRepo, healthScreeningRepo);
     }
     @Test void missingProfile() {

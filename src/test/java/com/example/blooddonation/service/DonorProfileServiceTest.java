@@ -1,12 +1,14 @@
 package com.example.blooddonation.service;
 
 import com.example.blooddonation.dto.*;
+import com.example.blooddonation.entity.Citizen;
 import com.example.blooddonation.entity.DonorProfile;
 import com.example.blooddonation.entity.Role;
 import com.example.blooddonation.entity.User;
 import com.example.blooddonation.enums.*;
 import com.example.blooddonation.exception.DuplicateResourceException;
 import com.example.blooddonation.exception.ResourceNotFoundException;
+import com.example.blooddonation.repository.CitizenRepository;
 import com.example.blooddonation.repository.DonorProfileRepository;
 import com.example.blooddonation.repository.UserRepository;
 import com.example.blooddonation.service.impl.DonorProfileServiceImpl;
@@ -35,17 +37,19 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class DonorProfileServiceTest {
     private static final int UID = 10;
+    private static final int CID = 4;
     private static final BigDecimal HEIGHT = new BigDecimal("165.00");
     private static final BigDecimal WEIGHT = new BigDecimal("55.00");
     @Mock DonorProfileRepository donorProfileRepo;
     @Mock UserRepository userRepo;
+    @Mock CitizenRepository citizenRepo;
     @Mock DonationRecordRepository donationRecordRepo;
     @Mock HealthScreeningRepository healthScreeningRepo;
     DonorProfileServiceImpl service;
 
     @BeforeEach void setup() {
         var cooldown = new DonationCooldownServiceImpl(donationRecordRepo, donorProfileRepo, healthScreeningRepo);
-        service = new DonorProfileServiceImpl(donorProfileRepo, userRepo, cooldown);
+        service = new DonorProfileServiceImpl(donorProfileRepo, userRepo, citizenRepo, cooldown);
     }
 
     private User account(RoleName roleName) {
@@ -65,10 +69,22 @@ class DonorProfileServiceTest {
         return u;
     }
 
+    private Citizen mockCitizen(User u) {
+        Citizen citizen = new Citizen();
+        citizen.setCitizenId(CID);
+        citizen.setUser(u);
+        when(citizenRepo.findByUser_UserId(u.getUserId())).thenReturn(Optional.of(citizen));
+        return citizen;
+    }
+
+    private void writerWithCitizen() {
+        mockCitizen(writer());
+    }
+
     private DonorProfile existing(User u) {
         DonorProfile d = new DonorProfile();
         d.setDonorProfileId(7);
-        d.setUser(u);
+        d.setCitizen(mockCitizen(u));
         d.setHeight(HEIGHT);
         d.setWeight(WEIGHT);
         d.setDonorStatus(DonorStatus.AVAILABLE);
@@ -76,7 +92,7 @@ class DonorProfileServiceTest {
         d.setBloodTypeName("O+");
         d.setBloodTypeSource(BloodTypeSource.SELF_REPORTED);
         d.setBloodTypeUpdatedAt(LocalDateTime.of(2026, 1, 1, 10, 0));
-        when(donorProfileRepo.findByUser_UserId(UID)).thenReturn(Optional.of(d));
+        when(donorProfileRepo.findByCitizen_CitizenId(CID)).thenReturn(Optional.of(d));
         return d;
     }
 
@@ -95,9 +111,14 @@ class DonorProfileServiceTest {
     }
 
     @Test void createsProfileWithUnknownBloodType() {
-        writer(); save();
+        writerWithCitizen(); save();
         var r = service.createDonorProfile(UID, create(null, HEIGHT, null, null));
         assertEquals(UID, r.userId());
+        verify(citizenRepo).findByUser_UserId(UID);
+        verify(donorProfileRepo).existsByCitizen_CitizenId(CID);
+        verify(donorProfileRepo).saveAndFlush(argThat(d ->
+                d.getCitizen() != null && Integer.valueOf(CID).equals(d.getCitizen().getCitizenId())
+                        && Integer.valueOf(UID).equals(d.getCitizen().getUser().getUserId())));
         assertNull(r.bloodTypeName());
         assertEquals(BloodTypeSource.UNKNOWN, r.bloodTypeSource());
         assertNull(r.bloodTypeUpdatedAt());
@@ -108,7 +129,7 @@ class DonorProfileServiceTest {
     }
 
     @Test void normalizesBloodTypeAndKeepsSelfReportedHistorySeparate() {
-        writer(); save();
+        writerWithCitizen(); save();
         var date = LocalDate.of(2025, 1, 1);
         var r = service.createDonorProfile(UID, create(" ab+ ", HEIGHT, date, DonationType.WHOLE_BLOOD));
         assertEquals("AB+", r.bloodTypeName());
@@ -120,36 +141,44 @@ class DonorProfileServiceTest {
     }
 
     @Test void duplicateProfileDenied() {
-        writer();
-        when(donorProfileRepo.existsByUser_UserId(UID)).thenReturn(true);
+        writerWithCitizen();
+        when(donorProfileRepo.existsByCitizen_CitizenId(CID)).thenReturn(true);
         assertThrows(DuplicateResourceException.class,
                 () -> service.createDonorProfile(UID, create(null, HEIGHT, null, null)));
         verify(donorProfileRepo, never()).saveAndFlush(any(DonorProfile.class));
+    }
+
+    @Test void missingCitizenPreventsProfileCreation() {
+        writer();
+        when(citizenRepo.findByUser_UserId(UID)).thenReturn(Optional.empty());
+        assertThrows(IllegalStateException.class,
+                () -> service.createDonorProfile(UID, create(null, HEIGHT, null, null)));
+        verifyNoInteractions(donorProfileRepo);
     }
 
     @Test void nonUserDenied() {
         when(userRepo.findByIdForUpdate(UID)).thenReturn(Optional.of(account(RoleName.STAFF)));
         assertThrows(AccessDeniedException.class,
                 () -> service.createDonorProfile(UID, create(null, HEIGHT, null, null)));
-        verifyNoInteractions(donorProfileRepo);
+        verifyNoInteractions(citizenRepo, donorProfileRepo);
     }
 
     @Test void lockedUserDenied() {
         writer().setUserStatus(UserStatus.LOCKED);
         assertThrows(AccessDeniedException.class,
                 () -> service.createDonorProfile(UID, create(null, HEIGHT, null, null)));
-        verifyNoInteractions(donorProfileRepo);
+        verifyNoInteractions(citizenRepo, donorProfileRepo);
     }
 
     @Test void unverifiedUserDenied() {
         writer().setEmailVerified(false);
         assertThrows(AccessDeniedException.class,
                 () -> service.createDonorProfile(UID, create(null, HEIGHT, null, null)));
-        verifyNoInteractions(donorProfileRepo);
+        verifyNoInteractions(citizenRepo, donorProfileRepo);
     }
 
     @Test void rejectsInvalidMeasure() {
-        writer();
+        writerWithCitizen();
         for (BigDecimal height : new BigDecimal[]{null, BigDecimal.ZERO,
                 new BigDecimal("1000"), new BigDecimal("165.123")}) {
             assertThrows(IllegalArgumentException.class,
@@ -159,14 +188,14 @@ class DonorProfileServiceTest {
     }
 
     @Test void rejectsInvalidBloodType() {
-        writer();
+        writerWithCitizen();
         assertThrows(IllegalArgumentException.class,
                 () -> service.createDonorProfile(UID, create("AB", HEIGHT, null, null)));
         verify(donorProfileRepo, never()).saveAndFlush(any(DonorProfile.class));
     }
 
     @Test void rejectsIncompleteOrFutureHistory() {
-        writer();
+        writerWithCitizen();
         assertThrows(IllegalArgumentException.class,
                 () -> service.createDonorProfile(UID, create(null, HEIGHT, LocalDate.of(2025, 1, 1), null)));
         assertThrows(IllegalArgumentException.class,
@@ -182,12 +211,15 @@ class DonorProfileServiceTest {
         var r = service.getMyDonorProfile(UID);
         assertEquals(7, r.donorId());
         assertEquals(UID, r.userId());
-        verify(donorProfileRepo).findByUser_UserId(UID);
+        verify(citizenRepo).findByUser_UserId(UID);
+        verify(donorProfileRepo).findByCitizen_CitizenId(CID);
     }
 
     @Test void missingProfileIsNotFound() {
-        when(userRepo.findByIdWithRole(UID)).thenReturn(Optional.of(account(RoleName.USER)));
-        when(donorProfileRepo.findByUser_UserId(UID)).thenReturn(Optional.empty());
+        User u = account(RoleName.USER);
+        when(userRepo.findByIdWithRole(UID)).thenReturn(Optional.of(u));
+        mockCitizen(u);
+        when(donorProfileRepo.findByCitizen_CitizenId(CID)).thenReturn(Optional.empty());
         assertThrows(ResourceNotFoundException.class, () -> service.getMyDonorProfile(UID));
     }
 
@@ -241,7 +273,7 @@ class DonorProfileServiceTest {
     }
 
     @Test void recentSelfReportKeepsOfficialDatesEmpty() {
-        writer(); save();
+        writerWithCitizen(); save();
         var r = service.createDonorProfile(UID, create("O+", HEIGHT,
                 LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")), DonationType.WHOLE_BLOOD));
         assertEquals(DonorStatus.AVAILABLE, r.donorStatus());

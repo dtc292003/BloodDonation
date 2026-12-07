@@ -1,6 +1,6 @@
-
 package com.example.blooddonation.service;
 
+import com.example.blooddonation.dto.CheckInRequest;
 import com.example.blooddonation.dto.CreateEventRegistrationRequest;
 import com.example.blooddonation.dto.EventRegistrationResponse;
 import com.example.blooddonation.entity.*;
@@ -8,9 +8,8 @@ import com.example.blooddonation.enums.*;
 import com.example.blooddonation.exception.DuplicateResourceException;
 import com.example.blooddonation.exception.ResourceNotFoundException;
 import com.example.blooddonation.repository.*;
-
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
-
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -34,345 +33,367 @@ public class EventRegistrationService {
     private final DonationEventRepository eventRepo;
     private final EventTimeSlotRepository slotRepo;
     private final DonorProfileRepository donorRepo;
+    private final CitizenRepository citizenRepo;
     private final HealthProfileRepository healthRepo;
     private final UserRepository userRepo;
     private final DonationCooldownService cooldownService;
+    private final EntityManager entityManager;
 
-    // Đăng ký tham gia sự kiện
+    // USER: đăng ký tham gia sự kiện
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public EventRegistrationResponse register(
-            CreateEventRegistrationRequest request
-    ) {
+    public EventRegistrationResponse register(CreateEventRegistrationRequest request) {
+
+        // 1. Kiểm tra dữ liệu đầu vào
         if (request == null
                 || request.eventId() == null
                 || request.slotId() == null
                 || request.eventId() <= 0
                 || request.slotId() <= 0) {
-            throw error(
-                    HttpStatus.BAD_REQUEST,
-                    "Thông tin sự kiện hoặc khung giờ không hợp lệ"
-            );
+            throw error(HttpStatus.BAD_REQUEST, "Thông tin sự kiện hoặc khung giờ không hợp lệ");
         }
 
         User user = getCurrentUser();
-
-        // Khóa sự kiện trong transaction để bảo vệ sức chứa
-        DonationEvent event = eventRepo
-                .findByIdForUpdate(request.eventId())
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Không tìm thấy sự kiện hiến máu"
-                        )
-                );
-
         LocalDateTime now = LocalDateTime.now();
 
+        // 2. Khóa sự kiện trong transaction để bảo vệ sức chứa
+        DonationEvent event = eventRepo.findByIdForUpdate(request.eventId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sự kiện hiến máu"));
         validateEvent(event, now);
 
-        // Tìm khung giờ thuộc đúng sự kiện
-        EventTimeSlot slot = slotRepo
-                .findBySlotIdAndEvent_EventId(
-                        request.slotId(),
-                        event.getEventId()
-                )
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Không tìm thấy khung giờ thuộc sự kiện"
-                        )
-                );
-
+        // 3. Tìm khung giờ thuộc đúng sự kiện
+        EventTimeSlot slot = slotRepo.findBySlotIdAndEvent_EventId(request.slotId(), event.getEventId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khung giờ thuộc sự kiện"));
         validateSlot(slot, event, now);
 
-        // Kiểm tra hồ sơ người hiến
-        DonorProfile donor = donorRepo
-                .findByUser_UserId(user.getUserId())
-                .orElseThrow(() ->
-                        error(
-                                HttpStatus.CONFLICT,
-                                "Vui lòng tạo hồ sơ người hiến trước khi đăng ký"
-                        )
-                );
+        // 4. Tìm hồ sơ CITIZEN của tài khoản đang đăng nhập
+        Citizen citizen = citizenRepo.findByUser_UserId(user.getUserId())
+                .orElseThrow(() -> new IllegalStateException("Tài khoản USER chưa có hồ sơ CITIZEN"));
 
-        HealthProfile health = healthRepo
-                .findByDonorProfile_DonorProfileId(
-                        donor.getDonorProfileId()
-                )
-                .orElseThrow(() ->
-                        error(
-                                HttpStatus.CONFLICT,
-                                "Vui lòng hoàn thành hồ sơ sức khỏe"
-                        )
-                );
+        // 5. Hồ sơ người hiến
+        DonorProfile donor = donorRepo.findByCitizen_CitizenId(citizen.getCitizenId())
+                .orElseThrow(() -> error(HttpStatus.CONFLICT, "Vui lòng tạo hồ sơ người hiến trước khi đăng ký"));
+
+        // 6. Hồ sơ sức khỏe
+        HealthProfile health = healthRepo.findByDonorProfile_DonorProfileId(donor.getDonorProfileId())
+                .orElseThrow(() -> error(HttpStatus.CONFLICT, "Vui lòng hoàn thành hồ sơ sức khỏe"));
 
         if (health.getHeightCm() == null
                 || health.getWeightKg() == null
                 || health.getHeightCm().signum() <= 0
                 || health.getWeightKg().signum() <= 0) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Hồ sơ sức khỏe chưa đầy đủ"
-            );
+            throw error(HttpStatus.CONFLICT, "Hồ sơ sức khỏe chưa đầy đủ");
         }
 
-        // Kiểm tra tuổi tại ngày dự kiến hiến
+        // 7. Kiểm tra tuổi tại ngày dự kiến hiến
         if (user.getDateOfBirth() == null) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Vui lòng cập nhật ngày sinh"
-            );
+            throw error(HttpStatus.CONFLICT, "Vui lòng cập nhật ngày sinh");
         }
 
-        int age = Period.between(
-                user.getDateOfBirth(),
-                slot.getStartAt().toLocalDate()
-        ).getYears();
-
+        int age = Period.between(user.getDateOfBirth(), slot.getStartAt().toLocalDate()).getYears();
         if (age < 18 || age > 60) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Độ tuổi chưa đáp ứng điều kiện đăng ký hiến máu"
-            );
+            throw error(HttpStatus.CONFLICT, "Độ tuổi chưa đáp ứng điều kiện đăng ký hiến máu");
         }
 
-        // Kiểm tra khoảng nghỉ hiến máu
-        var cooldown = cooldownService.checkCooldown(
-                donor.getDonorProfileId()
-        );
+        // 8. Kiểm tra khoảng nghỉ giữa các lần hiến
+        var cooldown = cooldownService.checkCooldown(donor.getDonorProfileId());
 
         if (cooldown.requiresMedicalReview()) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Lịch sử hiến máu cần nhân viên y tế kiểm tra"
-            );
+            throw error(HttpStatus.CONFLICT, "Lịch sử hiến máu cần nhân viên y tế kiểm tra");
         }
 
-        // So sánh với ngày diễn ra khung giờ,
-        // không chỉ so sánh với thời điểm đăng ký.
+        // So sánh với thời điểm diễn ra khung giờ, không chỉ với thời điểm đăng ký
         if (cooldown.nextAllowedAt() != null
-                && slot.getStartAt().isBefore(
-                cooldown.nextAllowedAt()
-        )) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Chưa đủ khoảng nghỉ hiến máu tại ngày tham gia"
-            );
+                && slot.getStartAt().isBefore(cooldown.nextAllowedAt())) {
+            throw error(HttpStatus.CONFLICT, "Chưa đủ khoảng nghỉ hiến máu tại ngày tham gia");
         }
 
-        // Kiểm tra đăng ký đã tồn tại
+        // 9. Kiểm tra đăng ký đã tồn tại
         Optional<EventRegistration> existing =
-                registrationRepo.findByEvent_EventIdAndUser_UserId(
-                        event.getEventId(),
-                        user.getUserId()
-                );
+                registrationRepo.findByEvent_EventIdAndUser_UserId(event.getEventId(), user.getUserId());
 
         if (existing.isPresent()) {
             EventRegistration old = existing.get();
 
-            if (old.getRegistrationStatus()
-                    != EventRegistrationStatus.CANCELLED) {
-                throw new DuplicateResourceException(
-                        "Bạn đã có đăng ký trong sự kiện này"
-                );
+            if (old.getRegistrationStatus() != EventRegistrationStatus.CANCELLED) {
+                throw new DuplicateResourceException("Bạn đã có đăng ký trong sự kiện này");
             }
-
             if (old.getCheckInStatus() == CheckInStatus.CHECKED_IN) {
-                throw error(
-                        HttpStatus.CONFLICT,
-                        "Không thể đăng ký lại lượt đã điểm danh"
-                );
+                throw error(HttpStatus.CONFLICT, "Không thể đăng ký lại lượt đã điểm danh");
             }
         }
 
-        // Kiểm tra sức chứa sự kiện
-        long eventCount =
-                registrationRepo.countByEvent_EventIdAndRegistrationStatus(
-                        event.getEventId(),
-                        EventRegistrationStatus.REGISTERED
-                );
+        // 10. Kiểm tra sức chứa sự kiện
+        long eventCount = registrationRepo.countByEvent_EventIdAndRegistrationStatus(
+                event.getEventId(), EventRegistrationStatus.REGISTERED);
 
         if (event.getCapacity() == null
                 || event.getCapacity() <= 0
                 || eventCount >= event.getCapacity()) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Sự kiện đã hết chỗ"
-            );
+            throw error(HttpStatus.CONFLICT, "Sự kiện đã hết chỗ");
         }
 
-        // Kiểm tra sức chứa khung giờ
-        long slotCount =
-                registrationRepo.countBySlot_SlotIdAndRegistrationStatus(
-                        slot.getSlotId(),
-                        EventRegistrationStatus.REGISTERED
-                );
+        // 11. Kiểm tra sức chứa khung giờ
+        long slotCount = registrationRepo.countBySlot_SlotIdAndRegistrationStatus(
+                slot.getSlotId(), EventRegistrationStatus.REGISTERED);
 
         if (slot.getMaxParticipants() == null
                 || slot.getMaxParticipants() <= 0
                 || slotCount >= slot.getMaxParticipants()) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Khung giờ đã hết chỗ"
-            );
+            throw error(HttpStatus.CONFLICT, "Khung giờ đã hết chỗ");
         }
 
-        // Nếu từng hủy thì tái sử dụng bản ghi cũ
-        EventRegistration registration = existing
-                .orElseGet(EventRegistration::new);
+        // 12. Tạo mới, hoặc tái sử dụng bản ghi cũ nếu từng hủy
+        EventRegistration registration = existing.orElseGet(EventRegistration::new);
 
         registration.setEvent(event);
         registration.setSlot(slot);
         registration.setUser(user);
-
-        registration.setRegistrationStatus(
-                EventRegistrationStatus.REGISTERED
-        );
-        registration.setCheckInStatus(
-                CheckInStatus.NOT_CHECKED_IN
-        );
-
-        registration.setQrCodeToken(
-                UUID.randomUUID().toString()
-        );
-
+        registration.setRegistrationStatus(EventRegistrationStatus.REGISTERED);
+        registration.setCheckInStatus(CheckInStatus.NOT_CHECKED_IN);
+        registration.setQrCodeToken(UUID.randomUUID().toString());
         registration.setRegisteredAt(now);
         registration.setCheckedInAt(null);
         registration.setCheckedInByUser(null);
         registration.setCancelledAt(null);
 
-        EventRegistration saved =
-                registrationRepo.saveAndFlush(registration);
-
-        return toResponse(saved);
+        return toResponse(registrationRepo.saveAndFlush(registration));
     }
 
-    // Kiểm tra sự kiện
-    private void validateEvent(
-            DonationEvent event,
-            LocalDateTime now
-    ) {
-        if (event.getApprovalStatus()
-                != EventApprovalStatus.APPROVED
+    // USER: hủy đăng ký
+
+    @Transactional
+    public EventRegistrationResponse cancelRegistration(Integer registrationId) {
+        User user = getCurrentUser();
+
+        EventRegistration registration = registrationRepo.findById(registrationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đăng ký sự kiện"));
+
+        // Kiểm tra quyền sở hữu
+        if (!registration.getUser().getUserId().equals(user.getUserId())) {
+            throw error(HttpStatus.FORBIDDEN, "Bạn không có quyền hủy đăng ký này");
+        }
+
+        // Chỉ hủy được đăng ký đang hiệu lực
+        if (registration.getRegistrationStatus() != EventRegistrationStatus.REGISTERED) {
+            throw error(HttpStatus.CONFLICT, "Đăng ký không ở trạng thái có thể hủy");
+        }
+
+        // Không cho hủy khi đã check-in
+        if (registration.getCheckInStatus() == CheckInStatus.CHECKED_IN) {
+            throw error(HttpStatus.CONFLICT, "Không thể hủy đăng ký đã điểm danh");
+        }
+
+        // Không cho hủy khi khung giờ đã bắt đầu
+        LocalDateTime now = LocalDateTime.now();
+        if (!now.isBefore(registration.getSlot().getStartAt())) {
+            throw error(HttpStatus.CONFLICT, "Đã quá thời gian cho phép hủy đăng ký");
+        }
+
+        registration.setRegistrationStatus(EventRegistrationStatus.CANCELLED);
+        registration.setCancelledAt(now);
+
+        // Vô hiệu hóa QR cũ bằng cách đổi token
+        registration.setQrCodeToken(UUID.randomUUID().toString());
+
+        return toResponse(registrationRepo.saveAndFlush(registration));
+    }
+
+    // =====================================================================
+    // USER: xem danh sách đăng ký của mình
+    // =====================================================================
+
+    @Transactional(readOnly = true)
+    public List<EventRegistrationResponse> getMyRegistrations() {
+        User user = getCurrentUser();
+
+        return registrationRepo
+                .findByUser_UserIdOrderByRegisteredAtDesc(user.getUserId())
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    // MEDICAL: check-in người tham gia bằng QR
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public EventRegistrationResponse checkIn(CheckInRequest request) {
+
+        // 1. Xác thực nhân viên y tế
+        User medicalUser = getCurrentMedicalForCheckIn();
+
+        if (request == null
+                || request.qrCodeToken() == null
+                || request.qrCodeToken().isBlank()) {
+            throw error(HttpStatus.BAD_REQUEST, "Mã QR không hợp lệ");
+        }
+
+        String token = request.qrCodeToken().trim();
+
+        // 2. Tìm lượt đăng ký theo QR
+        EventRegistration registration = registrationRepo.findByQrCodeToken(token)
+                .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Không tìm thấy lượt đăng ký từ mã QR"));
+
+        // 3. Khóa sự kiện để tránh xử lý đồng thời
+        DonationEvent event = eventRepo.findByIdForUpdate(registration.getEvent().getEventId())
+                .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Không tìm thấy sự kiện"));
+
+        // Đọc lại lượt đăng ký sau khi khóa sự kiện
+        entityManager.refresh(registration);
+
+        // Token có thể đã bị đổi khi USER hủy đăng ký
+        if (!token.equals(registration.getQrCodeToken())) {
+            throw error(HttpStatus.NOT_FOUND, "Mã QR không còn hợp lệ");
+        }
+
+        // 4. Kiểm tra quyền theo đơn vị y tế
+        if (medicalUser.getMedicalUnit() == null
+                || event.getMedicalUnit() == null
+                || !medicalUser.getMedicalUnit().getMedicalUnitId()
+                .equals(event.getMedicalUnit().getMedicalUnitId())) {
+            throw error(HttpStatus.FORBIDDEN, "Bạn không có quyền check-in sự kiện này");
+        }
+
+        // 5. Kiểm tra trạng thái sự kiện
+        if (event.getApprovalStatus() != EventApprovalStatus.APPROVED
+                || (event.getEventStatus() != EventStatus.OPEN
+                && event.getEventStatus() != EventStatus.IN_PROGRESS)) {
+            throw error(HttpStatus.CONFLICT, "Sự kiện không cho phép check-in");
+        }
+
+        // 6. Kiểm tra trạng thái đăng ký
+        if (registration.getRegistrationStatus() != EventRegistrationStatus.REGISTERED) {
+            throw error(HttpStatus.CONFLICT, "Lượt đăng ký không còn hiệu lực");
+        }
+
+        // 7. Không cho check-in hai lần
+        if (registration.getCheckInStatus() == CheckInStatus.CHECKED_IN) {
+            throw error(HttpStatus.CONFLICT, "Người tham gia đã được check-in");
+        }
+
+        // 8. Kiểm tra thời gian check-in
+        EventTimeSlot slot = registration.getSlot();
+
+        if (slot == null || slot.getStartAt() == null || slot.getEndAt() == null) {
+            throw error(HttpStatus.CONFLICT, "Khung giờ không hợp lệ");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+
+        // Cho phép check-in từ 30 phút trước khung giờ đến trước khi khung giờ kết thúc
+        LocalDateTime earliestCheckIn = slot.getStartAt().minusMinutes(30);
+
+        if (now.isBefore(earliestCheckIn) || !now.isBefore(slot.getEndAt())) {
+            throw error(HttpStatus.CONFLICT, "Chưa đến hoặc đã quá thời gian check-in");
+        }
+
+        // 9. Ghi nhận check-in
+        registration.setCheckInStatus(CheckInStatus.CHECKED_IN);
+        registration.setCheckedInAt(now);
+        registration.setCheckedInByUser(medicalUser);
+
+        return toResponse(registrationRepo.saveAndFlush(registration));
+    }
+
+    // Validate sự kiện / khung giờ
+
+    private void validateEvent(DonationEvent event, LocalDateTime now) {
+        if (event.getApprovalStatus() != EventApprovalStatus.APPROVED
                 || event.getEventStatus() != EventStatus.OPEN) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Sự kiện chưa được phép nhận đăng ký"
-            );
+            throw error(HttpStatus.CONFLICT, "Sự kiện chưa được phép nhận đăng ký");
         }
 
         if (event.getStartDateTime() == null
                 || event.getEndDateTime() == null
-                || !event.getEndDateTime().isAfter(
-                event.getStartDateTime()
-        )
+                || !event.getEndDateTime().isAfter(event.getStartDateTime())
                 || !now.isBefore(event.getStartDateTime())) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Sự kiện không còn thời gian đăng ký hợp lệ"
-            );
+            throw error(HttpStatus.CONFLICT, "Sự kiện không còn thời gian đăng ký hợp lệ");
         }
 
         if (event.getRegistrationOpenAt() != null
                 && now.isBefore(event.getRegistrationOpenAt())) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Sự kiện chưa mở đăng ký"
-            );
+            throw error(HttpStatus.CONFLICT, "Sự kiện chưa mở đăng ký");
         }
 
         if (event.getRegistrationCloseAt() != null
                 && !now.isBefore(event.getRegistrationCloseAt())) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Sự kiện đã đóng đăng ký"
-            );
+            throw error(HttpStatus.CONFLICT, "Sự kiện đã đóng đăng ký");
         }
     }
 
-    //Kiểm tra khung giờ
-    private void validateSlot(
-            EventTimeSlot slot,
-            DonationEvent event,
-            LocalDateTime now
-    ) {
+    private void validateSlot(EventTimeSlot slot, DonationEvent event, LocalDateTime now) {
         if (slot.getSlotStatus() != SlotStatus.OPEN) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Khung giờ không nhận đăng ký"
-            );
+            throw error(HttpStatus.CONFLICT, "Khung giờ không nhận đăng ký");
         }
 
         if (slot.getStartAt() == null
                 || slot.getEndAt() == null
                 || !slot.getEndAt().isAfter(slot.getStartAt())
                 || !now.isBefore(slot.getStartAt())
-                || slot.getStartAt().isBefore(
-                event.getStartDateTime()
-        )
-                || slot.getEndAt().isAfter(
-                event.getEndDateTime()
-        )) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Thời gian khung giờ không hợp lệ"
-            );
+                || slot.getStartAt().isBefore(event.getStartDateTime())
+                || slot.getEndAt().isAfter(event.getEndDateTime())) {
+            throw error(HttpStatus.CONFLICT, "Thời gian khung giờ không hợp lệ");
         }
     }
 
-    // Lấy user đang đăng nhập
-    private User getCurrentUser() {
-        Authentication auth =
-                SecurityContextHolder.getContext()
-                        .getAuthentication();
+    // Lấy người dùng đang đăng nhập
+
+
+    /** Đọc userId từ JWT của request hiện tại. */
+    private Integer getCurrentUserId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
 
         if (!(auth instanceof JwtAuthenticationToken jwtAuth)) {
-            throw error(
-                    HttpStatus.UNAUTHORIZED,
-                    "Vui lòng đăng nhập"
-            );
+            throw error(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập");
         }
 
-        Integer userId;
         try {
-            userId = Integer.valueOf(
-                    jwtAuth.getToken().getSubject()
-            );
+            return Integer.valueOf(jwtAuth.getToken().getSubject());
         } catch (NumberFormatException ex) {
-            throw error(
-                    HttpStatus.UNAUTHORIZED,
-                    "Token không hợp lệ"
-            );
+            throw error(HttpStatus.UNAUTHORIZED, "Token không hợp lệ");
         }
+    }
+
+    /** USER đang hoạt động, dùng cho đăng ký / hủy / xem lịch sử. */
+    private User getCurrentUser() {
+        Integer userId = getCurrentUserId();
 
         User user = userRepo.findByIdWithRole(userId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Không tìm thấy người dùng"
-                        )
-                );
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy người dùng"));
 
-        if (user.getRole() == null
-                || user.getRole().getRoleName() != RoleName.USER) {
-            throw error(
-                    HttpStatus.FORBIDDEN,
-                    "Chỉ USER được đăng ký sự kiện hiến máu"
-            );
+        if (user.getRole() == null || user.getRole().getRoleName() != RoleName.USER) {
+            throw error(HttpStatus.FORBIDDEN, "Chỉ USER được đăng ký sự kiện hiến máu");
         }
 
         if (user.getUserStatus() != UserStatus.ACTIVE
                 || !Boolean.TRUE.equals(user.getEmailVerified())) {
-            throw error(
-                    HttpStatus.FORBIDDEN,
-                    "Tài khoản chưa đủ điều kiện hoạt động"
-            );
+            throw error(HttpStatus.FORBIDDEN, "Tài khoản chưa đủ điều kiện hoạt động");
         }
 
         return user;
     }
 
-    // Chuyển entity sang dto
-    private EventRegistrationResponse toResponse(
-            EventRegistration registration
-    ) {
+    /** MEDICAL đang hoạt động và thuộc đơn vị y tế đã duyệt, dùng cho check-in. */
+    private User getCurrentMedicalForCheckIn() {
+        Integer userId = getCurrentUserId();
+
+        User user = userRepo.findByIdWithRole(userId)
+                .orElseThrow(() -> error(HttpStatus.UNAUTHORIZED, "Không tìm thấy tài khoản"));
+
+        if (user.getRole() == null || user.getRole().getRoleName() != RoleName.MEDICAL) {
+            throw error(HttpStatus.FORBIDDEN, "Chỉ MEDICAL được check-in người hiến");
+        }
+
+        if (user.getUserStatus() != UserStatus.ACTIVE
+                || !Boolean.TRUE.equals(user.getEmailVerified())
+                || user.getMedicalUnit() == null
+                || user.getMedicalUnit().getApprovalStatus() != ApprovalStatus.APPROVED) {
+            throw error(HttpStatus.FORBIDDEN, "Tài khoản MEDICAL chưa đủ điều kiện hoạt động");
+        }
+
+        return user;
+    }
+    private EventRegistrationResponse toResponse(EventRegistration registration) {
         return new EventRegistrationResponse(
                 registration.getRegistrationId(),
                 registration.getUser().getUserId(),
@@ -391,98 +412,7 @@ public class EventRegistrationService {
         );
     }
 
-    private ResponseStatusException error(
-            HttpStatus status,
-            String message
-    ) {
+    private ResponseStatusException error(HttpStatus status, String message) {
         return new ResponseStatusException(status, message);
-    }
-
-    @Transactional
-    public EventRegistrationResponse cancelRegistration(
-            Integer registrationId
-    ) {
-        // Xác định user đang đăng nhập
-        User user = getCurrentUser();
-
-        // Tìm đăng ký
-        EventRegistration registration = registrationRepo
-                .findById(registrationId)
-                .orElseThrow(() ->
-                        new ResourceNotFoundException(
-                                "Không tìm thấy đăng ký sự kiện"
-                        )
-                );
-
-        // Kiểm tra quyền sở hữu
-        if (!registration.getUser().getUserId()
-                .equals(user.getUserId())) {
-            throw error(
-                    HttpStatus.FORBIDDEN,
-                    "Bạn không có quyền hủy đăng ký này"
-            );
-        }
-
-        // Kiểm tra trạng thái đăng ký
-        if (registration.getRegistrationStatus()
-                != EventRegistrationStatus.REGISTERED) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Đăng ký không ở trạng thái có thể hủy"
-            );
-        }
-
-        // Không cho hủy khi đã check-in
-        if (registration.getCheckInStatus()
-                == CheckInStatus.CHECKED_IN) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Không thể hủy đăng ký đã điểm danh"
-            );
-        }
-
-        // Không cho hủy khi khung giờ đã bắt đầu
-        LocalDateTime now = LocalDateTime.now();
-
-        if (!now.isBefore(registration.getSlot().getStartAt())) {
-            throw error(
-                    HttpStatus.CONFLICT,
-                    "Đã quá thời gian cho phép hủy đăng ký"
-            );
-        }
-
-        // Cập nhật trạng thái
-        registration.setRegistrationStatus(
-                EventRegistrationStatus.CANCELLED
-        );
-        registration.setCancelledAt(now);
-
-        // Vô hiệu hóa QR cũ bằng cách thay token
-        registration.setQrCodeToken(
-                UUID.randomUUID().toString()
-        );
-
-        // Lưu Database
-        EventRegistration saved =
-                registrationRepo.saveAndFlush(registration);
-
-        return toResponse(saved);
-    }
-
-    //Lấy danh sách sự kiện User đăng ký
-    @Transactional(readOnly = true)
-    public List<EventRegistrationResponse> getMyRegistrations(){
-        //Lấy User đang đang nhập
-        User user = getCurrentUser();
-
-        //Xem lịch sử đăng ký
-        List<EventRegistration> registrations = registrationRepo
-                .findByUser_UserIdOrderByRegisteredAtDesc(
-                        user.getUserId()
-                );
-        // Chuyển entity sang dto
-        return registrations.stream()
-                .map(this::toResponse)
-                .toList();
     }
 }
