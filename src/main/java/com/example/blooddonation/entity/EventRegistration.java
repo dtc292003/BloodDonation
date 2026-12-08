@@ -8,7 +8,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
-import com.example.blooddonation.enums.CheckInStatus;
 import com.example.blooddonation.enums.EventRegistrationStatus;
 
 @Getter
@@ -73,18 +72,13 @@ public class EventRegistration {
     )
     private User checkedInByUser;
 
-    @Column(name = "qr_code_token", nullable = false, length = 100)
+    @Column(name = "qr_code_token", nullable = true, length = 255)
     private String qrCodeToken;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
-    @Column(name = "registration_status", nullable = false, length = 20)
-    private EventRegistrationStatus registrationStatus = EventRegistrationStatus.REGISTERED;
-
-    @Enumerated(EnumType.STRING)
-    @JdbcTypeCode(SqlTypes.VARCHAR)
-    @Column(name = "check_in_status", nullable = false, length = 20)
-    private CheckInStatus checkInStatus = CheckInStatus.NOT_CHECKED_IN;
+    @Column(name = "registration_status", nullable = false, length = 30)
+    private EventRegistrationStatus registrationStatus = EventRegistrationStatus.PENDING;
 
     @Column(name = "registered_at", nullable = false)
     private LocalDateTime registeredAt;

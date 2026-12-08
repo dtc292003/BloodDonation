@@ -113,8 +113,8 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
                 || !Objects.equals(start, slot.getStartAt())
                 || !Objects.equals(end, slot.getEndAt())
                 || !Objects.equals(capacity, slot.getCapacity());
-        if (changed && registrationRepo.countBySlot_SlotIdAndRegistrationStatus(
-                slotId, EventRegistrationStatus.REGISTERED) > 0) {
+        if (changed && registrationRepo.countBySlot_SlotIdAndRegistrationStatusIn(
+                slotId, EventRegistrationStatus.OCCUPYING_STATUSES) > 0) {
             throw conflict("Khung giờ đã có người đăng ký");
         }
 

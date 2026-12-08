@@ -26,7 +26,6 @@ import java.time.Period;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
-import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -62,11 +61,11 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
         }
 
         User user = getCurrentUser();
-        LocalDateTime now = LocalDateTime.now(VN);
 
         // 2. Khóa sự kiện trong transaction để bảo vệ sức chứa
         DonationEvent event = eventRepo.findByIdForUpdate(request.eventId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sự kiện hiến máu"));
+        LocalDateTime now = LocalDateTime.now(VN);
         validateEvent(event, now);
 
         // 3. Tìm khung giờ thuộc đúng sự kiện
@@ -127,14 +126,11 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
             if (old.getRegistrationStatus() != EventRegistrationStatus.CANCELLED) {
                 throw new DuplicateResourceException("Bạn đã có đăng ký trong sự kiện này");
             }
-            if (old.getCheckInStatus() == CheckInStatus.CHECKED_IN) {
-                throw error(HttpStatus.CONFLICT, "Không thể đăng ký lại lượt đã điểm danh");
-            }
         }
 
         // 10. Kiểm tra sức chứa khung giờ
-        long slotCount = registrationRepo.countBySlot_SlotIdAndRegistrationStatus(
-                slot.getSlotId(), EventRegistrationStatus.REGISTERED);
+        long slotCount = registrationRepo.countBySlot_SlotIdAndRegistrationStatusIn(
+                slot.getSlotId(), EventRegistrationStatus.OCCUPYING_STATUSES);
 
         if (slot.getCapacity() == null
                 || slot.getCapacity() <= 0
@@ -148,13 +144,14 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
         registration.setEvent(event);
         registration.setSlot(slot);
         registration.setDonorProfile(donor);
-        registration.setRegistrationStatus(EventRegistrationStatus.REGISTERED);
-        registration.setCheckInStatus(CheckInStatus.NOT_CHECKED_IN);
-        registration.setQrCodeToken(UUID.randomUUID().toString());
+        registration.setRegistrationStatus(EventRegistrationStatus.PENDING);
+        // QR chỉ được cấp bởi nghiệp vụ xét duyệt ở 04.5.
+        registration.setQrCodeToken(null);
         registration.setRegisteredAt(now);
         registration.setCheckedInAt(null);
         registration.setCheckedInByUser(null);
         registration.setCancelledAt(null);
+        registration.setNotes(null);
 
         return toResponse(registrationRepo.saveAndFlush(registration));
     }
@@ -164,27 +161,26 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
     // =====================================================================
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public EventRegistrationResponse cancelRegistration(Integer registrationId) {
         User user = getCurrentUser();
 
         EventRegistration registration = registrationRepo.findById(registrationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đăng ký sự kiện"));
 
-        // Kiểm tra quyền sở hữu
-        if (!registration.getDonorProfile().getCitizen().getUser().getUserId()
-                .equals(user.getUserId())) {
-            throw error(HttpStatus.FORBIDDEN, "Bạn không có quyền hủy đăng ký này");
-        }
+        // Kiểm tra chủ sở hữu trước khi khóa để tránh khóa event của người khác.
+        requireOwner(registration, user);
+        eventRepo.findByIdForUpdate(registration.getEvent().getEventId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sự kiện hiến máu"));
+        // Đọc trạng thái mới nhất sau khi giữ cùng khóa với register/check-in/cancelEvent.
+        entityManager.refresh(registration);
+        requireOwner(registration, user);
 
-        // Chỉ hủy được đăng ký đang hiệu lực
-        if (registration.getRegistrationStatus() != EventRegistrationStatus.REGISTERED) {
-            throw error(HttpStatus.CONFLICT, "Đăng ký không ở trạng thái có thể hủy");
-        }
-
-        // Không cho hủy khi đã check-in
-        if (registration.getCheckInStatus() == CheckInStatus.CHECKED_IN) {
+        if (registration.getRegistrationStatus() == EventRegistrationStatus.CHECKED_IN) {
             throw error(HttpStatus.CONFLICT, "Không thể hủy đăng ký đã điểm danh");
+        }
+        if (!registration.getRegistrationStatus().canCancel()) {
+            throw error(HttpStatus.CONFLICT, "Đăng ký không ở trạng thái có thể hủy");
         }
 
         // Không cho hủy khi khung giờ đã bắt đầu
@@ -196,10 +192,17 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
         registration.setRegistrationStatus(EventRegistrationStatus.CANCELLED);
         registration.setCancelledAt(now);
 
-        // Vô hiệu hóa QR cũ bằng cách đổi token
-        registration.setQrCodeToken(UUID.randomUUID().toString());
+        // Hủy đăng ký đồng thời vô hiệu hóa QR.
+        registration.setQrCodeToken(null);
 
         return toResponse(registrationRepo.saveAndFlush(registration));
+    }
+
+    private void requireOwner(EventRegistration registration, User user) {
+        if (!registration.getDonorProfile().getCitizen().getUser().getUserId()
+                .equals(user.getUserId())) {
+            throw error(HttpStatus.FORBIDDEN, "Bạn không có quyền hủy đăng ký này");
+        }
     }
 
     // =====================================================================
@@ -219,7 +222,7 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
     }
 
     // =====================================================================
-    // MEDICAL: check-in người tham gia bằng QR
+    // Check-in legacy MEDICAL, API vẫn đóng; thay bằng STAFF tại 04.5
     // =====================================================================
 
     @Override
@@ -248,7 +251,7 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
         // Đọc lại lượt đăng ký sau khi khóa sự kiện
         entityManager.refresh(registration);
 
-        // Token có thể đã bị đổi khi USER hủy đăng ký
+        // Token có thể đã bị đổi hoặc xóa khi USER hủy đăng ký
         if (!token.equals(registration.getQrCodeToken())) {
             throw error(HttpStatus.NOT_FOUND, "Mã QR không còn hợp lệ");
         }
@@ -268,17 +271,15 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
             throw error(HttpStatus.CONFLICT, "Sự kiện không cho phép check-in");
         }
 
-        // 6. Kiểm tra trạng thái đăng ký
-        if (registration.getRegistrationStatus() != EventRegistrationStatus.REGISTERED) {
-            throw error(HttpStatus.CONFLICT, "Lượt đăng ký không còn hiệu lực");
-        }
-
-        // 7. Không cho check-in hai lần
-        if (registration.getCheckInStatus() == CheckInStatus.CHECKED_IN) {
+        // 6. Chỉ đăng ký đã duyệt mới được check-in; không dùng trạng thái phụ.
+        if (registration.getRegistrationStatus() == EventRegistrationStatus.CHECKED_IN) {
             throw error(HttpStatus.CONFLICT, "Người tham gia đã được check-in");
         }
+        if (registration.getRegistrationStatus() != EventRegistrationStatus.APPROVED) {
+            throw error(HttpStatus.CONFLICT, "Lượt đăng ký chưa được duyệt hoặc không còn hiệu lực");
+        }
 
-        // 8. Kiểm tra thời gian check-in
+        // 7. Kiểm tra thời gian check-in
         EventTimeSlot slot = registration.getSlot();
 
         if (slot == null || slot.getStartAt() == null || slot.getEndAt() == null) {
@@ -294,8 +295,9 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
             throw error(HttpStatus.CONFLICT, "Chưa đến hoặc đã quá thời gian check-in");
         }
 
-        // 9. Ghi nhận check-in
-        registration.setCheckInStatus(CheckInStatus.CHECKED_IN);
+        // 8. Ghi nhận check-in
+        registration.setRegistrationStatus(EventRegistrationStatus.CHECKED_IN);
+        registration.setQrCodeToken(null);
         registration.setCheckedInAt(now);
         registration.setCheckedInByUser(medicalUser);
 
@@ -413,7 +415,6 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
                 registration.getSlot().getStartAt(),
                 registration.getSlot().getEndAt(),
                 registration.getRegistrationStatus(),
-                registration.getCheckInStatus(),
                 registration.getQrCodeToken(),
                 registration.getRegisteredAt(),
                 registration.getCheckedInAt(),
@@ -428,5 +429,4 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
     private ResponseStatusException error(HttpStatus status, String message) {
         return new ResponseStatusException(status, message);
     }
-
 }

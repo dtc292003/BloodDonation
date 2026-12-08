@@ -9,7 +9,6 @@ import com.example.blooddonation.entity.EventRegistration;
 import com.example.blooddonation.entity.EventTimeSlot;
 import com.example.blooddonation.entity.MedicalUnit;
 import com.example.blooddonation.entity.User;
-import com.example.blooddonation.enums.CheckInStatus;
 import com.example.blooddonation.enums.EventApprovalStatus;
 import com.example.blooddonation.enums.EventRegistrationStatus;
 import com.example.blooddonation.enums.EventStatus;
@@ -36,7 +35,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -189,10 +187,10 @@ public class DonationEventServiceImpl implements DonationEventService {
         }
 
         List<EventRegistration> registrations = registrationRepo
-                .findByEvent_EventIdAndRegistrationStatus(
-                        eventId, EventRegistrationStatus.REGISTERED);
+                .findByEvent_EventIdAndRegistrationStatusIn(
+                        eventId, EventRegistrationStatus.OCCUPYING_STATUSES);
         for (EventRegistration registration : registrations) {
-            if (registration.getCheckInStatus() == CheckInStatus.CHECKED_IN) {
+            if (registration.getRegistrationStatus() == EventRegistrationStatus.CHECKED_IN) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "Không thể hủy sự kiện đã có người check-in");
             }
@@ -200,8 +198,8 @@ public class DonationEventServiceImpl implements DonationEventService {
         for (EventRegistration registration : registrations) {
             registration.setRegistrationStatus(EventRegistrationStatus.CANCELLED);
             registration.setCancelledAt(now);
-            // Đổi token để mã QR trước đó không còn khớp dữ liệu lưu.
-            registration.setQrCodeToken(UUID.randomUUID().toString());
+            // Vô hiệu hóa QR khi hủy sự kiện.
+            registration.setQrCodeToken(null);
         }
 
         event.setEventStatus(EventStatus.CANCELLED);

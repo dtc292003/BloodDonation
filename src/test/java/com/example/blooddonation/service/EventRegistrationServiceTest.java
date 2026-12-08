@@ -1,6 +1,7 @@
 package com.example.blooddonation.service;
 
 import com.example.blooddonation.dto.CreateEventRegistrationRequest;
+import jakarta.persistence.EntityManager;
 import com.example.blooddonation.service.impl.EventRegistrationServiceImpl;
 import com.example.blooddonation.entity.*;
 import com.example.blooddonation.enums.*;
@@ -29,7 +30,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class EventRegistrationServiceTest {
@@ -61,10 +62,7 @@ class EventRegistrationServiceTest {
         registration.setEvent(event);
         registration.setSlot(slot);
         registration.setRegistrationStatus(
-                EventRegistrationStatus.REGISTERED
-        );
-        registration.setCheckInStatus(
-                CheckInStatus.NOT_CHECKED_IN
+                EventRegistrationStatus.APPROVED
         );
         registration.setQrCodeToken("old-qr-token");
         registration.setRegisteredAt(LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1));
@@ -96,6 +94,9 @@ class EventRegistrationServiceTest {
 
     @Mock
     private DonationCooldownService cooldownService;
+
+    @Mock
+    private EntityManager entityManager;
 
     @InjectMocks
     private EventRegistrationServiceImpl registrationService;
@@ -233,9 +234,9 @@ class EventRegistrationServiceTest {
                 )).thenReturn(Optional.empty());
 
         when(registrationRepo
-                .countBySlot_SlotIdAndRegistrationStatus(
+                .countBySlot_SlotIdAndRegistrationStatusIn(
                         SLOT_ID,
-                        EventRegistrationStatus.REGISTERED
+                        EventRegistrationStatus.OCCUPYING_STATUSES
                 )).thenReturn(0L);
 
         when(registrationRepo.saveAndFlush(
@@ -256,17 +257,8 @@ class EventRegistrationServiceTest {
         assertEquals(EVENT_ID, result.eventId());
         assertEquals(SLOT_ID, result.SlotId());
 
-        assertEquals(
-                EventRegistrationStatus.REGISTERED,
-                result.registrationStatus()
-        );
-
-        assertEquals(
-                CheckInStatus.NOT_CHECKED_IN,
-                result.checkInStatus()
-        );
-
-        assertNotNull(result.qrCodeToken());
+        assertEquals(EventRegistrationStatus.PENDING, result.registrationStatus());
+        assertNull(result.qrCodeToken());
     }
 
     @Test
@@ -290,7 +282,7 @@ class EventRegistrationServiceTest {
 
         EventRegistration existing = new EventRegistration();
         existing.setRegistrationStatus(
-                EventRegistrationStatus.REGISTERED
+                EventRegistrationStatus.APPROVED
         );
 
         when(registrationRepo
@@ -367,9 +359,9 @@ class EventRegistrationServiceTest {
 
         // 5. Khung giờ đã đủ 20/20 người
         when(registrationRepo
-                .countBySlot_SlotIdAndRegistrationStatus(
+                .countBySlot_SlotIdAndRegistrationStatusIn(
                         SLOT_ID,
-                        EventRegistrationStatus.REGISTERED
+                        EventRegistrationStatus.OCCUPYING_STATUSES
                 )).thenReturn(20L);
 
         CreateEventRegistrationRequest request =
@@ -508,6 +500,7 @@ class EventRegistrationServiceTest {
 
         when(registrationRepo.findById(10))
                 .thenReturn(Optional.of(registration));
+        when(eventRepo.findByIdForUpdate(EVENT_ID)).thenReturn(Optional.of(registration.getEvent()));
 
         when(registrationRepo.saveAndFlush(
                 any(EventRegistration.class)
@@ -521,7 +514,11 @@ class EventRegistrationServiceTest {
         );
 
         assertNotNull(result.cancelledAt());
-        assertNotEquals("old-qr-token", result.qrCodeToken());
+        assertNull(result.qrCodeToken());
+        var order = inOrder(eventRepo, entityManager, registrationRepo);
+        order.verify(eventRepo).findByIdForUpdate(EVENT_ID);
+        order.verify(entityManager).refresh(registration);
+        order.verify(registrationRepo).saveAndFlush(registration);
     }
 
     // Test 8: Không được hủy đăng ký của người khác
@@ -551,10 +548,11 @@ class EventRegistrationServiceTest {
         mockAuthenticatedUser();
 
         EventRegistration registration = createRegistration();
-        registration.setCheckInStatus(CheckInStatus.CHECKED_IN);
+        registration.setRegistrationStatus(EventRegistrationStatus.CHECKED_IN);
 
         when(registrationRepo.findById(10))
                 .thenReturn(Optional.of(registration));
+        when(eventRepo.findByIdForUpdate(EVENT_ID)).thenReturn(Optional.of(registration.getEvent()));
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
@@ -577,6 +575,7 @@ class EventRegistrationServiceTest {
 
         when(registrationRepo.findById(10))
                 .thenReturn(Optional.of(registration));
+        when(eventRepo.findByIdForUpdate(EVENT_ID)).thenReturn(Optional.of(registration.getEvent()));
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
@@ -599,6 +598,7 @@ class EventRegistrationServiceTest {
 
         when(registrationRepo.findById(10))
                 .thenReturn(Optional.of(registration));
+        when(eventRepo.findByIdForUpdate(EVENT_ID)).thenReturn(Optional.of(registration.getEvent()));
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
@@ -640,7 +640,7 @@ class EventRegistrationServiceTest {
                 LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1)
         );
         registration1.setRegistrationStatus(
-                EventRegistrationStatus.REGISTERED
+                EventRegistrationStatus.APPROVED
         );
 
         // 3. Đăng ký thứ hai - đã hủy
@@ -673,7 +673,7 @@ class EventRegistrationServiceTest {
         );
 
         assertEquals(
-                EventRegistrationStatus.REGISTERED,
+                EventRegistrationStatus.APPROVED,
                 result.get(0).registrationStatus()
         );
 
@@ -734,5 +734,62 @@ class EventRegistrationServiceTest {
                 () -> registrationService.register(new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID)));
         assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
         org.mockito.Mockito.verifyNoInteractions(healthRepo, cooldownService, registrationRepo);
+    }
+
+    @Test
+    void pendingRegistrationCanBeCancelled() {
+        mockAuthenticatedUser();
+        EventRegistration registration = createRegistration();
+        registration.setRegistrationStatus(EventRegistrationStatus.PENDING);
+        registration.setQrCodeToken(null);
+        when(registrationRepo.findById(10)).thenReturn(Optional.of(registration));
+        when(eventRepo.findByIdForUpdate(EVENT_ID)).thenReturn(Optional.of(registration.getEvent()));
+        when(registrationRepo.saveAndFlush(registration)).thenReturn(registration);
+        assertEquals(EventRegistrationStatus.CANCELLED, registrationService.cancelRegistration(10).registrationStatus());
+        assertNull(registration.getQrCodeToken());
+    }
+
+    @Test
+    void cancelledRegistrationCanBeReusedWithoutQr() {
+        mockAuthenticatedUser();
+        mockValidEventAndSlot();
+        mockValidDonorAndHealth();
+        EventRegistration old = createRegistration();
+        old.setRegistrationStatus(EventRegistrationStatus.CANCELLED);
+        old.setCancelledAt(LocalDateTime.now().minusDays(1));
+        old.setNotes("old notes");
+        when(registrationRepo.findByEvent_EventIdAndDonorProfile_DonorProfileId(EVENT_ID, DONOR_ID))
+                .thenReturn(Optional.of(old));
+        when(registrationRepo.countBySlot_SlotIdAndRegistrationStatusIn(SLOT_ID,
+                EventRegistrationStatus.OCCUPYING_STATUSES)).thenReturn(0L);
+        when(registrationRepo.saveAndFlush(old)).thenReturn(old);
+        var response = registrationService.register(new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID));
+        assertEquals(10, response.registrationId());
+        assertEquals(EventRegistrationStatus.PENDING, response.registrationStatus());
+        assertNull(response.qrCodeToken());
+        assertNull(response.cancelledAt());
+        assertNull(response.notes());
+    }
+
+    @Test
+    void cancelMustRecheckStatusAfterEventLock() {
+        mockAuthenticatedUser();
+        EventRegistration registration = createRegistration();
+        when(registrationRepo.findById(10)).thenReturn(Optional.of(registration));
+        when(eventRepo.findByIdForUpdate(EVENT_ID)).thenReturn(Optional.of(registration.getEvent()));
+        doAnswer(invocation -> {
+            registration.setRegistrationStatus(EventRegistrationStatus.CHECKED_IN);
+            return null;
+        }).when(entityManager).refresh(registration);
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> registrationService.cancelRegistration(10)).getStatusCode());
+        verify(registrationRepo, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void occupyingStatusesAreExactlyTheThreeHoldingStates() {
+        assertEquals(java.util.Set.of(EventRegistrationStatus.PENDING,
+                        EventRegistrationStatus.APPROVED, EventRegistrationStatus.CHECKED_IN),
+                EventRegistrationStatus.OCCUPYING_STATUSES);
     }
 }

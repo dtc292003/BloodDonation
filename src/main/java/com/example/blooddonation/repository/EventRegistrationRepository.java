@@ -5,38 +5,38 @@ import com.example.blooddonation.enums.EventRegistrationStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
 @Repository
 public interface EventRegistrationRepository extends JpaRepository<EventRegistration, Integer> {
-
-    // Tìm đăng ký của DonorProfile trong sự kiện
+    // Tìm đăng ký DonorProfile trong sự kiện
     Optional<EventRegistration> findByEvent_EventIdAndDonorProfile_DonorProfileId(
             Integer eventId,
             Integer donorProfileId
     );
 
-    // Đếm số người đăng ký trong sự kiện
-    long countByEvent_EventIdAndRegistrationStatus(
+    //Đếm số người đăng ký trong sự kiện
+    long countByEvent_EventIdAndRegistrationStatusIn(
             Integer eventId,
-            EventRegistrationStatus status
+            Collection<EventRegistrationStatus> statuses
     );
 
-    // Đếm số người đăng ký trong khung giờ
-    long countBySlot_SlotIdAndRegistrationStatus(
+    //Đếm số người đăng ký trong khung giờ
+    long countBySlot_SlotIdAndRegistrationStatusIn(
             Integer slotId,
-            EventRegistrationStatus status
+            Collection<EventRegistrationStatus> statuses
     );
 
-    // Lấy lịch sử đăng ký sự kiện của User
+    //Lấy lịch sử đăng ký sự kiện của User
     List<EventRegistration> findByDonorProfile_Citizen_User_UserIdOrderByRegisteredAtDesc(
             Integer userId
     );
 
-    List<EventRegistration> findByEvent_EventIdAndRegistrationStatus(
+    List<EventRegistration> findByEvent_EventIdAndRegistrationStatusIn(
             Integer eventId,
-            EventRegistrationStatus registrationStatus
+            Collection<EventRegistrationStatus> statuses
     );
 
     Optional<EventRegistration> findByQrCodeToken(String qrCodeToken);
