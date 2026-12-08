@@ -24,7 +24,8 @@ import com.example.blooddonation.enums.EventRegistrationStatus;
                 @Index(name = "idx_event_registration_event_id", columnList = "event_id"),
                 @Index(name = "idx_event_registration_slot_id", columnList = "slot_id"),
                 @Index(name = "idx_event_registration_donor_profile_id", columnList = "donor_profile_id"),
-                @Index(name = "idx_event_registration_checked_in_by_user_id", columnList = "checked_in_by_user_id")
+                @Index(name = "idx_event_registration_checked_in_by_employee_id", columnList = "checked_in_by_employee_id"),
+                @Index(name = "idx_event_registration_reviewed_by_employee_id", columnList = "reviewed_by_employee_id")
         }
 )
 public class EventRegistration {
@@ -65,12 +66,23 @@ public class EventRegistration {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = true)
     @JoinColumn(
-            name = "checked_in_by_user_id",
+            name = "checked_in_by_employee_id",
             nullable = true,
             unique = false,
-            foreignKey = @ForeignKey(name = "fk_event_registration_checked_in_by_user")
+            foreignKey = @ForeignKey(name = "fk_event_registration_checked_in_by_employee")
     )
-    private User checkedInByUser;
+    private Employee checkedInByEmployee;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reviewed_by_employee_id",
+            foreignKey = @ForeignKey(name = "fk_event_registration_reviewed_by_employee"))
+    private Employee reviewedByEmployee;
+
+    @Column(name = "reviewed_at")
+    private LocalDateTime reviewedAt;
+
+    @Column(name = "review_reason", columnDefinition = "TEXT")
+    private String reviewReason;
 
     @Column(name = "qr_code_token", nullable = true, length = 255)
     private String qrCodeToken;

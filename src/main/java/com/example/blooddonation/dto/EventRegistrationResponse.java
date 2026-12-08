@@ -22,7 +22,11 @@ public record EventRegistrationResponse(
         LocalDateTime updatedAt,
         Integer donorProfileId,
         LocalDateTime createdAt,
-        String notes
+        String notes,
+        Integer reviewedByEmployeeId,
+        LocalDateTime reviewedAt,
+        String reviewReason,
+        Integer checkedInByEmployeeId
 
 ) {
 }

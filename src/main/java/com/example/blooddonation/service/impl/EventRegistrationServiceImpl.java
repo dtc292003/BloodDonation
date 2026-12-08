@@ -1,6 +1,9 @@
 package com.example.blooddonation.service.impl;
 
 import com.example.blooddonation.dto.CheckInRequest;
+import com.example.blooddonation.dto.ReviewEventRegistrationRequest;
+import com.example.blooddonation.security.AccountOperationalPolicy;
+import com.example.blooddonation.service.PermissionService;
 import com.example.blooddonation.dto.CreateEventRegistrationRequest;
 import com.example.blooddonation.dto.EventRegistrationResponse;
 import com.example.blooddonation.entity.*;
@@ -26,6 +29,8 @@ import java.time.Period;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
+import java.util.Objects;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -42,6 +47,7 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
     private final UserRepository userRepo;
     private final DonationCooldownService cooldownService;
     private final EntityManager entityManager;
+    private final PermissionService permissionService;
 
     // =====================================================================
     // USER: đăng ký tham gia sự kiện
@@ -145,11 +151,14 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
         registration.setSlot(slot);
         registration.setDonorProfile(donor);
         registration.setRegistrationStatus(EventRegistrationStatus.PENDING);
-        // QR chỉ được cấp bởi nghiệp vụ xét duyệt ở 04.5.
+        // QR chỉ được cấp sau xét duyệt.
         registration.setQrCodeToken(null);
         registration.setRegisteredAt(now);
         registration.setCheckedInAt(null);
-        registration.setCheckedInByUser(null);
+        registration.setCheckedInByEmployee(null);
+        registration.setReviewedByEmployee(null);
+        registration.setReviewedAt(null);
+        registration.setReviewReason(null);
         registration.setCancelledAt(null);
         registration.setNotes(null);
 
@@ -222,7 +231,70 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
     }
 
     // =====================================================================
-    // Check-in legacy MEDICAL, API vẫn đóng; thay bằng STAFF tại 04.5
+    // STAFF: danh sách và xét duyệt đăng ký của đơn vị
+    // =====================================================================
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<EventRegistrationResponse> getRegistrationsByEvent(Integer eventId) {
+        Employee staff = requireStaff(PermissionCode.STAFF_REVIEW_REGISTRATIONS);
+        validateId(eventId);
+        DonationEvent event = eventRepo.findById(eventId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sự kiện hiến máu"));
+        requireSameUnit(staff, event);
+        return registrationRepo.findByEvent_EventIdOrderByRegisteredAtDescRegistrationIdDesc(eventId)
+                .stream().map(r -> toResponse(r, false)).toList();
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public EventRegistrationResponse reviewRegistration(Integer registrationId, ReviewEventRegistrationRequest request) {
+        Employee staff = requireStaff(PermissionCode.STAFF_REVIEW_REGISTRATIONS);
+        validateId(registrationId);
+        if (request == null || request.decision() == null) {
+            throw error(HttpStatus.BAD_REQUEST, "Thiếu quyết định xét duyệt");
+        }
+        String reason = request.reason() == null ? null : request.reason().trim();
+        if (reason != null && reason.isEmpty()) reason = null;
+        if (reason != null && reason.length() > 2000) {
+            throw error(HttpStatus.BAD_REQUEST, "Lý do tối đa 2000 ký tự");
+        }
+        boolean approved = request.decision() == EventRegistrationReviewDecision.APPROVED;
+        if (!approved && reason == null) {
+            throw error(HttpStatus.BAD_REQUEST, "Vui lòng nhập lý do từ chối");
+        }
+        EventRegistration registration = registrationRepo.findById(registrationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đăng ký sự kiện"));
+        requireSameUnit(staff, registration.getEvent());
+        DonationEvent event = eventRepo.findByIdForUpdate(registration.getEvent().getEventId())
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sự kiện hiến máu"));
+        entityManager.refresh(event);
+        entityManager.refresh(registration);
+        requireSameUnit(staff, event);
+        if (registration.getRegistrationStatus() != EventRegistrationStatus.PENDING) {
+            throw error(HttpStatus.CONFLICT, "Chỉ được xét duyệt đăng ký đang chờ duyệt");
+        }
+        LocalDateTime now = LocalDateTime.now(VN);
+        EventTimeSlot slot = registration.getSlot();
+        if (event.getApprovalStatus() != EventApprovalStatus.APPROVED
+                || (event.getEventStatus() != EventStatus.OPEN && event.getEventStatus() != EventStatus.IN_PROGRESS)
+                || event.getEndDateTime() == null || !now.isBefore(event.getEndDateTime())
+                || slot == null || slot.getStartAt() == null || slot.getEndAt() == null
+                || !slot.getEndAt().isAfter(slot.getStartAt()) || !now.isBefore(slot.getStartAt())
+                || slot.getEvent() == null || !Objects.equals(slot.getEvent().getEventId(), event.getEventId())) {
+            throw error(HttpStatus.CONFLICT, "Sự kiện hoặc khung giờ không còn cho phép xét duyệt");
+        }
+        // PENDING đã giữ chỗ; APPROVED không chiếm thêm chỗ. CLOSED chỉ đóng đăng ký mới.
+        registration.setRegistrationStatus(approved ? EventRegistrationStatus.APPROVED : EventRegistrationStatus.REJECTED);
+        registration.setQrCodeToken(approved ? UUID.randomUUID().toString() : null);
+        registration.setReviewedByEmployee(staff);
+        registration.setReviewedAt(now);
+        registration.setReviewReason(reason);
+        return toResponse(registrationRepo.saveAndFlush(registration), false);
+    }
+
+    // =====================================================================
+    // STAFF: check-in QR một lần
     // =====================================================================
 
     @Override
@@ -230,11 +302,12 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
     public EventRegistrationResponse checkIn(CheckInRequest request) {
 
         // 1. Xác thực nhân viên y tế
-        User medicalUser = getCurrentMedicalForCheckIn();
+        Employee staff = requireStaff(PermissionCode.STAFF_CHECK_IN);
 
         if (request == null
                 || request.qrCodeToken() == null
-                || request.qrCodeToken().isBlank()) {
+                || request.qrCodeToken().isBlank()
+                || request.qrCodeToken().trim().length() > 255) {
             throw error(HttpStatus.BAD_REQUEST, "Mã QR không hợp lệ");
         }
 
@@ -244,25 +317,23 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
         EventRegistration registration = registrationRepo.findByQrCodeToken(token)
                 .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Không tìm thấy lượt đăng ký từ mã QR"));
 
+        requireSameUnit(staff, registration.getEvent());
+
         // 3. Khóa sự kiện để tránh xử lý đồng thời
         DonationEvent event = eventRepo.findByIdForUpdate(registration.getEvent().getEventId())
                 .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "Không tìm thấy sự kiện"));
 
-        // Đọc lại lượt đăng ký sau khi khóa sự kiện
+        // Đọc lại Event và lượt đăng ký sau khi khóa (Event có thể đã được load trước đó).
+        entityManager.refresh(event);
         entityManager.refresh(registration);
 
-        // Token có thể đã bị đổi hoặc xóa khi USER hủy đăng ký
+        // Token có thể đã bị đổi khi USER hủy đăng ký
         if (!token.equals(registration.getQrCodeToken())) {
             throw error(HttpStatus.NOT_FOUND, "Mã QR không còn hợp lệ");
         }
 
         // 4. Kiểm tra quyền theo đơn vị y tế
-        if (medicalUser.getMedicalUnit() == null
-                || event.getMedicalUnit() == null
-                || !medicalUser.getMedicalUnit().getMedicalUnitId()
-                .equals(event.getMedicalUnit().getMedicalUnitId())) {
-            throw error(HttpStatus.FORBIDDEN, "Bạn không có quyền check-in sự kiện này");
-        }
+        requireSameUnit(staff, event);
 
         // 5. Kiểm tra trạng thái sự kiện
         if (event.getApprovalStatus() != EventApprovalStatus.APPROVED
@@ -271,7 +342,7 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
             throw error(HttpStatus.CONFLICT, "Sự kiện không cho phép check-in");
         }
 
-        // 6. Chỉ đăng ký đã duyệt mới được check-in; không dùng trạng thái phụ.
+        // Chỉ đăng ký đã duyệt mới được check-in; không dùng trạng thái phụ.
         if (registration.getRegistrationStatus() == EventRegistrationStatus.CHECKED_IN) {
             throw error(HttpStatus.CONFLICT, "Người tham gia đã được check-in");
         }
@@ -279,10 +350,12 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
             throw error(HttpStatus.CONFLICT, "Lượt đăng ký chưa được duyệt hoặc không còn hiệu lực");
         }
 
-        // 7. Kiểm tra thời gian check-in
+        // 8. Kiểm tra thời gian check-in
         EventTimeSlot slot = registration.getSlot();
 
-        if (slot == null || slot.getStartAt() == null || slot.getEndAt() == null) {
+        if (slot == null || slot.getStartAt() == null || slot.getEndAt() == null
+                || !slot.getEndAt().isAfter(slot.getStartAt())
+                || slot.getEvent() == null || !Objects.equals(slot.getEvent().getEventId(), event.getEventId())) {
             throw error(HttpStatus.CONFLICT, "Khung giờ không hợp lệ");
         }
 
@@ -295,13 +368,13 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
             throw error(HttpStatus.CONFLICT, "Chưa đến hoặc đã quá thời gian check-in");
         }
 
-        // 8. Ghi nhận check-in
+        // 9. Ghi nhận check-in
         registration.setRegistrationStatus(EventRegistrationStatus.CHECKED_IN);
         registration.setQrCodeToken(null);
         registration.setCheckedInAt(now);
-        registration.setCheckedInByUser(medicalUser);
+        registration.setCheckedInByEmployee(staff);
 
-        return toResponse(registrationRepo.saveAndFlush(registration));
+        return toResponse(registrationRepo.saveAndFlush(registration), false);
     }
 
     // =====================================================================
@@ -350,12 +423,14 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
     private Integer getCurrentUserId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
 
-        if (!(auth instanceof JwtAuthenticationToken jwtAuth)) {
+        if (!(auth instanceof JwtAuthenticationToken jwtAuth) || !auth.isAuthenticated()) {
             throw error(HttpStatus.UNAUTHORIZED, "Vui lòng đăng nhập");
         }
 
         try {
-            return Integer.valueOf(jwtAuth.getToken().getSubject());
+            Integer id = Integer.valueOf(jwtAuth.getToken().getSubject());
+            if (id <= 0) throw new NumberFormatException();
+            return id;
         } catch (NumberFormatException ex) {
             throw error(HttpStatus.UNAUTHORIZED, "Token không hợp lệ");
         }
@@ -373,32 +448,42 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
         }
 
         if (user.getUserStatus() != UserStatus.ACTIVE
-                || !Boolean.TRUE.equals(user.getEmailVerified())) {
+                || !Boolean.TRUE.equals(user.getEmailVerified())
+                || user.isMustChangePassword()) {
             throw error(HttpStatus.FORBIDDEN, "Tài khoản chưa đủ điều kiện hoạt động");
         }
 
         return user;
     }
 
-    /** MEDICAL đang hoạt động và thuộc đơn vị y tế đã duyệt, dùng cho check-in. */
-    private User getCurrentMedicalForCheckIn() {
+    private Employee requireStaff(PermissionCode permission) {
         Integer userId = getCurrentUserId();
-
         User user = userRepo.findByIdWithRole(userId)
                 .orElseThrow(() -> error(HttpStatus.UNAUTHORIZED, "Không tìm thấy tài khoản"));
-
-        if (user.getRole() == null || user.getRole().getRoleName() != RoleName.MEDICAL) {
-            throw error(HttpStatus.FORBIDDEN, "Chỉ MEDICAL được check-in người hiến");
-        }
-
-        if (user.getUserStatus() != UserStatus.ACTIVE
+        if (user.getRole() == null || user.getRole().getRoleName() != RoleName.STAFF
+                || user.getUserStatus() != UserStatus.ACTIVE
                 || !Boolean.TRUE.equals(user.getEmailVerified())
-                || user.getMedicalUnit() == null
-                || user.getMedicalUnit().getApprovalStatus() != ApprovalStatus.APPROVED) {
-            throw error(HttpStatus.FORBIDDEN, "Tài khoản MEDICAL chưa đủ điều kiện hoạt động");
+                || user.isMustChangePassword()
+                || !AccountOperationalPolicy.allows(user)
+                || user.getEmployee().getEmployeeId() == null) {
+            throw error(HttpStatus.FORBIDDEN, "Tài khoản STAFF chưa đủ điều kiện hoạt động");
         }
+        if (!permissionService.hasPermission(userId, permission)) {
+            throw error(HttpStatus.FORBIDDEN, "Nhân viên chưa có quyền thực hiện nghiệp vụ này");
+        }
+        return user.getEmployee();
+    }
 
-        return user;
+    private void requireSameUnit(Employee staff, DonationEvent event) {
+        if (event == null || event.getMedicalUnit() == null || staff.getMedicalUnit() == null
+                || staff.getMedicalUnit().getMedicalUnitId() == null
+                || !Objects.equals(staff.getMedicalUnit().getMedicalUnitId(), event.getMedicalUnit().getMedicalUnitId())) {
+            throw error(HttpStatus.FORBIDDEN, "Bạn không có quyền thao tác với sự kiện của đơn vị khác");
+        }
+    }
+
+    private void validateId(Integer id) {
+        if (id == null || id <= 0) throw error(HttpStatus.BAD_REQUEST, "ID không hợp lệ");
     }
 
     // =====================================================================
@@ -406,6 +491,11 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
     // =====================================================================
 
     private EventRegistrationResponse toResponse(EventRegistration registration) {
+        return toResponse(registration, true);
+    }
+
+    // QR chỉ trả về cho chính chủ qua API USER; STAFF không lấy token hàng loạt.
+    private EventRegistrationResponse toResponse(EventRegistration registration, boolean includeQr) {
         return new EventRegistrationResponse(
                 registration.getRegistrationId(),
                 registration.getDonorProfile().getCitizen().getUser().getUserId(),
@@ -415,18 +505,23 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
                 registration.getSlot().getStartAt(),
                 registration.getSlot().getEndAt(),
                 registration.getRegistrationStatus(),
-                registration.getQrCodeToken(),
+                includeQr ? registration.getQrCodeToken() : null,
                 registration.getRegisteredAt(),
                 registration.getCheckedInAt(),
                 registration.getCancelledAt(),
                 registration.getUpdatedAt(),
                 registration.getDonorProfile().getDonorProfileId(),
                 registration.getCreatedAt(),
-                registration.getNotes()
+                registration.getNotes(),
+                registration.getReviewedByEmployee() == null ? null : registration.getReviewedByEmployee().getEmployeeId(),
+                registration.getReviewedAt(),
+                registration.getReviewReason(),
+                registration.getCheckedInByEmployee() == null ? null : registration.getCheckedInByEmployee().getEmployeeId()
         );
     }
 
     private ResponseStatusException error(HttpStatus status, String message) {
         return new ResponseStatusException(status, message);
     }
+
 }

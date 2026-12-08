@@ -39,5 +39,7 @@ public interface EventRegistrationRepository extends JpaRepository<EventRegistra
             Collection<EventRegistrationStatus> statuses
     );
 
+    List<EventRegistration> findByEvent_EventIdOrderByRegisteredAtDescRegistrationIdDesc(Integer eventId);
+
     Optional<EventRegistration> findByQrCodeToken(String qrCodeToken);
 }

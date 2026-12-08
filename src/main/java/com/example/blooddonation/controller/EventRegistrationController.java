@@ -1,6 +1,7 @@
-
 package com.example.blooddonation.controller;
 
+import com.example.blooddonation.dto.CheckInRequest;
+import com.example.blooddonation.dto.ReviewEventRegistrationRequest;
 import com.example.blooddonation.dto.CreateEventRegistrationRequest;
 import com.example.blooddonation.dto.EventRegistrationResponse;
 import com.example.blooddonation.service.EventRegistrationService;
@@ -23,7 +24,8 @@ public class EventRegistrationController {
 
     // USER đăng ký tham gia sự kiện hiến máu
     @PostMapping
-    public ResponseEntity<EventRegistrationResponse> register(@Valid @RequestBody CreateEventRegistrationRequest request) {
+    public ResponseEntity<EventRegistrationResponse> register(
+            @Valid @RequestBody CreateEventRegistrationRequest request) {
         EventRegistrationResponse response =
                 registrationService.register(request);
 
@@ -43,5 +45,29 @@ public class EventRegistrationController {
     @PatchMapping("/{registrationId}/cancel")
     public ResponseEntity<EventRegistrationResponse>cancelRegistration(@PathVariable Integer registrationId) {
         return ResponseEntity.ok(registrationService.cancelRegistration(registrationId));
+    }
+
+    // STAFF có quyền xét duyệt, thuộc đơn vị tổ chức sự kiện.
+    @GetMapping("/events/{eventId}")
+    public ResponseEntity<List<EventRegistrationResponse>> getRegistrationsByEvent(
+            @PathVariable Integer eventId) {
+        return ResponseEntity.ok(registrationService.getRegistrationsByEvent(eventId));
+    }
+
+    @PatchMapping("/{registrationId}/review")
+    public ResponseEntity<EventRegistrationResponse> reviewRegistration(
+            @PathVariable Integer registrationId,
+            @Valid @RequestBody ReviewEventRegistrationRequest request) {
+        return ResponseEntity.ok(registrationService.reviewRegistration(registrationId, request));
+    }
+
+    // STAFF check-in
+    @PostMapping("/check-in")
+    public ResponseEntity<EventRegistrationResponse>checkIn(
+            @Valid @RequestBody CheckInRequest request
+    ){
+        return ResponseEntity.ok(
+                registrationService.checkIn(request)
+        );
     }
 }

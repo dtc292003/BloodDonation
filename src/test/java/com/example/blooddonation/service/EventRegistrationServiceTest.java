@@ -98,6 +98,9 @@ class EventRegistrationServiceTest {
     @Mock
     private EntityManager entityManager;
 
+    @Mock
+    private PermissionService permissionService;
+
     @InjectMocks
     private EventRegistrationServiceImpl registrationService;
 
@@ -758,6 +761,10 @@ class EventRegistrationServiceTest {
         old.setRegistrationStatus(EventRegistrationStatus.CANCELLED);
         old.setCancelledAt(LocalDateTime.now().minusDays(1));
         old.setNotes("old notes");
+        Employee reviewer = new Employee(); reviewer.setEmployeeId(11);
+        old.setReviewedByEmployee(reviewer);
+        old.setReviewedAt(LocalDateTime.now().minusDays(1));
+        old.setReviewReason("old review");
         when(registrationRepo.findByEvent_EventIdAndDonorProfile_DonorProfileId(EVENT_ID, DONOR_ID))
                 .thenReturn(Optional.of(old));
         when(registrationRepo.countBySlot_SlotIdAndRegistrationStatusIn(SLOT_ID,
@@ -769,6 +776,10 @@ class EventRegistrationServiceTest {
         assertNull(response.qrCodeToken());
         assertNull(response.cancelledAt());
         assertNull(response.notes());
+        assertNull(response.reviewedByEmployeeId());
+        assertNull(response.reviewedAt());
+        assertNull(response.reviewReason());
+        assertNull(response.checkedInByEmployeeId());
     }
 
     @Test
