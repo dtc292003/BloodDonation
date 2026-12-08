@@ -1,14 +1,13 @@
 package com.example.blooddonation.entity;
 
-import com.example.blooddonation.enums.SlotStatus;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import java.time.LocalDateTime;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
-
-import java.time.LocalDateTime;
+import com.example.blooddonation.enums.SlotStatus;
 
 @Getter
 @Setter
@@ -17,10 +16,7 @@ import java.time.LocalDateTime;
 @Table(
         name = "event_time_slot",
         uniqueConstraints = {
-                @UniqueConstraint(
-                        name = "uk_event_time_slot_event_slot",
-                        columnNames = {"event_id", "slot_id"}
-                )
+                @UniqueConstraint(name = "uk_event_time_slot_event_slot", columnNames = {"event_id", "slot_id"})
         },
         indexes = {
                 @Index(name = "idx_event_time_slot_event_id", columnList = "event_id"),
@@ -33,6 +29,23 @@ public class EventTimeSlot {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "slot_id")
     private Integer slotId;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "event_id",
+            nullable = false,
+            unique = false,
+            foreignKey = @ForeignKey(name = "fk_event_time_slot_event")
+    )
+    private DonationEvent event;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "location_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_event_time_slot_location")
+    )
+    private DonationLocation location;
 
     @Column(name = "start_at", nullable = false)
     private LocalDateTime startAt;
@@ -47,43 +60,4 @@ public class EventTimeSlot {
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "slot_status", nullable = false, length = 30)
     private SlotStatus slotStatus = SlotStatus.OPEN;
-
-    @Column(name = "created_at", nullable = false)
-    private LocalDateTime createdAt;
-
-
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(
-            name = "event_id",
-            nullable = false,
-            foreignKey = @ForeignKey(name = "fk_event_time_slot_event")
-    )
-    private DonationEvent event;
-
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(
-            name = "location_id",
-            nullable = false,
-            foreignKey = @ForeignKey(name = "fk_event_time_slot_location")
-    )
-    private DonationLocation location;
-
-    @Deprecated
-    public Integer getMaxParticipants() {
-        return capacity;
-    }
-
-    @Deprecated
-    public void setMaxParticipants(Integer value) {
-        this.capacity = value;
-    }
-
-
-    @PrePersist
-    protected void onCreate() {
-        LocalDateTime now = LocalDateTime.now();
-        if (createdAt == null) {
-            createdAt = now;
-        }
-    }
 }

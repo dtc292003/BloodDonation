@@ -27,6 +27,7 @@ import static org.mockito.Mockito.*;
 class DonationEventApprovalFoundationTest {
     @Mock DonationEventRepository eventRepo;
     @Mock EventTimeSlotRepository slotRepo;
+    @Mock DonationLocationRepository locationRepo;
     @Mock UserRepository userRepo;
     @Mock PermissionService permissionService;
     @InjectMocks DonationEventApprovalServiceImpl service;
@@ -37,7 +38,7 @@ class DonationEventApprovalFoundationTest {
     private User admin() {
         Jwt jwt = Jwt.withTokenValue("test-token").header("alg", "none")
                 .subject(String.valueOf(ADMIN_UID)).build();
-        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt,java.util.List.of()));
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt, java.util.List.of()));
         Role role = new Role(); role.setRoleName(RoleName.ADMIN);
         User user = new User(); user.setUserId(ADMIN_UID); user.setRole(role);
         user.setUserStatus(UserStatus.ACTIVE); user.setEmailVerified(true);
@@ -61,13 +62,10 @@ class DonationEventApprovalFoundationTest {
         unit.setMedicalUnitStatus(MedicalUnitStatus.ACTIVE);
         User medical = new User(); medical.setUserId(44); unit.setUser(medical);
         d.setMedicalUnit(unit);
-        DonationLocation location = new DonationLocation(); location.setLocationId(9);
-        location.setLocationStatus(LocationStatus.ACTIVE);
-        d.setLocation(location);
-        LocalDateTime start = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3);
+        LocalDateTime start = java.time.LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3).atTime(8, 0);
         d.setStartDateTime(start); d.setEndDateTime(start.plusHours(4));
-        d.setRegistrationOpenAt(start.minusDays(2)); d.setRegistrationCloseAt(start.minusDays(1));
-        d.setDonationType(DonationType.WHOLE_BLOOD); d.setCapacity(100);
+        d.setRegistrationDeadline(start.minusDays(1));
+        d.setDonationType(DonationType.WHOLE_BLOOD);
         d.setApprovalStatus(EventApprovalStatus.PENDING); d.setEventStatus(EventStatus.DRAFT);
         when(eventRepo.findByIdForUpdate(EVENT)).thenReturn(Optional.of(d));
         return d;
@@ -75,10 +73,9 @@ class DonationEventApprovalFoundationTest {
 
     @Test void approveStoresEmployeeAndReviewTime() {
         User admin = authorizedAdmin(); DonationEvent d = pending();
-        EventTimeSlot slot = new EventTimeSlot(); slot.setStartAt(d.getStartDateTime());
-        slot.setEndAt(d.getStartDateTime().plusHours(1)); slot.setMaxParticipants(50);
-        slot.setSlotStatus(SlotStatus.OPEN);
+        EventTimeSlot slot = slot(d, 9, LocationStatus.ACTIVE);
         when(slotRepo.findByEvent_EventIdOrderByStartAtAsc(EVENT)).thenReturn(List.of(slot));
+        when(locationRepo.findByIdForUpdate(9)).thenReturn(Optional.of(slot.getLocation()));
         when(eventRepo.saveAndFlush(d)).thenReturn(d);
         DonationEventResponse r = service.approveEvent(EVENT);
         assertEquals(EventApprovalStatus.APPROVED, r.approvalStatus());
@@ -97,7 +94,7 @@ class DonationEventApprovalFoundationTest {
         assertEquals(EventStatus.DRAFT, r.eventStatus());
         assertEquals(ADMIN_EMP, r.reviewedByEmployeeId());
         assertNotNull(r.reviewedAt()); assertEquals("Thieu ho so", r.reviewReason());
-        verifyNoInteractions(slotRepo);
+        verifyNoInteractions(locationRepo);
     }
 
     @Test void legacyRejectWithoutReasonFailsClosed() {
@@ -138,5 +135,50 @@ class DonationEventApprovalFoundationTest {
                 () -> service.approveEvent(EVENT)).getStatusCode());
         verify(eventRepo, never()).saveAndFlush(any());
         assertNull(d.getReviewedByEmployee());
+    }
+
+    private EventTimeSlot slot(DonationEvent d, int locationId, LocationStatus status) {
+        DonationLocation loc = new DonationLocation(); loc.setLocationId(locationId); loc.setLocationStatus(status);
+        EventTimeSlot slot = new EventTimeSlot(); slot.setEvent(d); slot.setLocation(loc);
+        slot.setStartAt(d.getStartDateTime()); slot.setEndAt(d.getStartDateTime().plusHours(1));
+        slot.setCapacity(50); slot.setSlotStatus(SlotStatus.OPEN); return slot;
+    }
+
+    @Test void eventWithInactiveLocationCannotBeApproved() {
+        authorizedAdmin(); DonationEvent d = pending();
+        EventTimeSlot s = slot(d, 9, LocationStatus.INACTIVE);
+        when(slotRepo.findByEvent_EventIdOrderByStartAtAsc(EVENT)).thenReturn(List.of(s));
+        when(locationRepo.findByIdForUpdate(9)).thenReturn(Optional.of(s.getLocation()));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> service.approveEvent(EVENT)).getStatusCode());
+        verify(eventRepo, never()).saveAndFlush(any()); assertNull(d.getReviewedByEmployee());
+    }
+
+    @Test void parallelSlotsAtDifferentLocationsCanApprove() {
+        authorizedAdmin(); DonationEvent d = pending();
+        EventTimeSlot a = slot(d, 9, LocationStatus.ACTIVE), b = slot(d, 10, LocationStatus.ACTIVE);
+        when(slotRepo.findByEvent_EventIdOrderByStartAtAsc(EVENT)).thenReturn(List.of(a,b));
+        when(locationRepo.findByIdForUpdate(9)).thenReturn(Optional.of(a.getLocation()));
+        when(locationRepo.findByIdForUpdate(10)).thenReturn(Optional.of(b.getLocation()));
+        when(eventRepo.saveAndFlush(d)).thenReturn(d);
+        assertEquals(100L, service.approveEvent(EVENT).totalCapacity());
+        var order = inOrder(eventRepo, locationRepo);
+        order.verify(eventRepo).findByIdForUpdate(EVENT);
+        order.verify(locationRepo).findByIdForUpdate(9); order.verify(locationRepo).findByIdForUpdate(10);
+    }
+
+    @Test void approvalRechecksOtherEventReservation() {
+        authorizedAdmin(); DonationEvent d = pending();
+        EventTimeSlot a = slot(d, 9, LocationStatus.ACTIVE);
+        DonationEvent other = new DonationEvent(); other.setEventId(99); other.setStartDateTime(d.getStartDateTime().plusHours(2));
+        EventTimeSlot b = slot(other, 9, LocationStatus.ACTIVE);
+        when(slotRepo.findByEvent_EventIdOrderByStartAtAsc(EVENT)).thenReturn(List.of(a));
+        when(locationRepo.findByIdForUpdate(9)).thenReturn(Optional.of(a.getLocation()));
+        var day = a.getStartAt().toLocalDate().atStartOfDay();
+        when(slotRepo.findHeldSlots(9, day, day.plusDays(1),
+                List.of(EventApprovalStatus.PENDING, EventApprovalStatus.APPROVED), EventStatus.CANCELLED)).thenReturn(List.of(b));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> service.approveEvent(EVENT)).getStatusCode());
+        verify(eventRepo, never()).saveAndFlush(any());
     }
 }

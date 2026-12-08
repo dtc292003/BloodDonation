@@ -5,72 +5,27 @@ import com.example.blooddonation.enums.EventApprovalStatus;
 import com.example.blooddonation.enums.EventStatus;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 public record DonationEventResponse(
-
         Integer eventId,
-
         Integer medicalUnitId,
-
-        Integer locationId,
-
+        List<Integer> locationIds,
         Integer createdByUserId,
-
-        String eventName,
-
-        String description,
-
-        LocalDateTime startDateTime,
-
-        LocalDateTime endDateTime,
-
-        LocalDateTime registrationOpenAt,
-
-        LocalDateTime registrationCloseAt,
-
-        Integer capacity,
-
-        EventApprovalStatus approvalStatus,
-
-        EventStatus eventStatus,
-
-        LocalDateTime createdAt,
-
-        LocalDateTime updatedAt,
-
         Integer createdByEmployeeId,
-
         Integer reviewedByEmployeeId,
-
-        LocalDateTime reviewedAt,
-
-        String reviewReason,
-
+        String eventName,
+        String description,
+        String bannerUrl,
         DonationType donationType,
-
-        String bannerUrl
-) {
-
-    public DonationEventResponse(
-            Integer eventId,
-            Integer medicalUnitId,
-            Integer locationId,
-            Integer createdByUserId,
-            String eventName,
-            String description,
-            LocalDateTime startDateTime,
-            LocalDateTime endDateTime,
-            LocalDateTime registrationOpenAt,
-            LocalDateTime registrationCloseAt,
-            Integer capacity,
-            EventApprovalStatus approvalStatus,
-            EventStatus eventStatus,
-            LocalDateTime createdAt,
-            LocalDateTime updatedAt
-    ) {
-        this(eventId, medicalUnitId, locationId, createdByUserId, eventName, description,
-                startDateTime, endDateTime, registrationOpenAt, registrationCloseAt,
-                capacity, approvalStatus, eventStatus, createdAt, updatedAt,
-                null, null, null, null, null, null);
-    }
-}
+        LocalDateTime startDateTime,
+        LocalDateTime endDateTime,
+        LocalDateTime registrationDeadline,
+        long totalCapacity,
+        EventApprovalStatus approvalStatus,
+        EventStatus eventStatus,
+        LocalDateTime reviewedAt,
+        String reviewReason,
+        LocalDateTime createdAt,
+        LocalDateTime updatedAt
+) {}

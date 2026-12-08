@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.time.Period;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -54,7 +55,7 @@ public class EventRegistrationService {
         }
 
         User user = getCurrentUser();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 
         // 2. Khóa sự kiện trong transaction để bảo vệ sức chứa
         DonationEvent event = eventRepo.findByIdForUpdate(request.eventId())
@@ -123,27 +124,17 @@ public class EventRegistrationService {
             }
         }
 
-        // 10. Kiểm tra sức chứa sự kiện
-        long eventCount = registrationRepo.countByEvent_EventIdAndRegistrationStatus(
-                event.getEventId(), EventRegistrationStatus.REGISTERED);
-
-        if (event.getCapacity() == null
-                || event.getCapacity() <= 0
-                || eventCount >= event.getCapacity()) {
-            throw error(HttpStatus.CONFLICT, "Sự kiện đã hết chỗ");
-        }
-
-        // 11. Kiểm tra sức chứa khung giờ
+        // 10. Kiểm tra sức chứa khung giờ
         long slotCount = registrationRepo.countBySlot_SlotIdAndRegistrationStatus(
                 slot.getSlotId(), EventRegistrationStatus.REGISTERED);
 
-        if (slot.getMaxParticipants() == null
-                || slot.getMaxParticipants() <= 0
-                || slotCount >= slot.getMaxParticipants()) {
+        if (slot.getCapacity() == null
+                || slot.getCapacity() <= 0
+                || slotCount >= slot.getCapacity()) {
             throw error(HttpStatus.CONFLICT, "Khung giờ đã hết chỗ");
         }
 
-        // 12. Tạo mới, hoặc tái sử dụng bản ghi cũ nếu từng hủy
+        // 11. Tạo mới, hoặc tái sử dụng bản ghi cũ nếu từng hủy
         EventRegistration registration = existing.orElseGet(EventRegistration::new);
 
         registration.setEvent(event);
@@ -185,7 +176,7 @@ public class EventRegistrationService {
         }
 
         // Không cho hủy khi khung giờ đã bắt đầu
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
         if (!now.isBefore(registration.getSlot().getStartAt())) {
             throw error(HttpStatus.CONFLICT, "Đã quá thời gian cho phép hủy đăng ký");
         }
@@ -278,7 +269,7 @@ public class EventRegistrationService {
             throw error(HttpStatus.CONFLICT, "Khung giờ không hợp lệ");
         }
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 
         // Cho phép check-in từ 30 phút trước khung giờ đến trước khi khung giờ kết thúc
         LocalDateTime earliestCheckIn = slot.getStartAt().minusMinutes(30);
@@ -306,17 +297,12 @@ public class EventRegistrationService {
         if (event.getStartDateTime() == null
                 || event.getEndDateTime() == null
                 || !event.getEndDateTime().isAfter(event.getStartDateTime())
-                || !now.isBefore(event.getStartDateTime())) {
+                || !now.isBefore(event.getEndDateTime())) {
             throw error(HttpStatus.CONFLICT, "Sự kiện không còn thời gian đăng ký hợp lệ");
         }
 
-        if (event.getRegistrationOpenAt() != null
-                && now.isBefore(event.getRegistrationOpenAt())) {
-            throw error(HttpStatus.CONFLICT, "Sự kiện chưa mở đăng ký");
-        }
-
-        if (event.getRegistrationCloseAt() != null
-                && !now.isBefore(event.getRegistrationCloseAt())) {
+        if (event.getRegistrationDeadline() == null
+                || !now.isBefore(event.getRegistrationDeadline())) {
             throw error(HttpStatus.CONFLICT, "Sự kiện đã đóng đăng ký");
         }
     }

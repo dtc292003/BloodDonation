@@ -37,22 +37,16 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
     private final DonationLocationRepository locationRepo;
     private final PermissionService permissionService;
 
-    // =====================================================================
-    // Tạo khung giờ
-    // =====================================================================
-
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public EventTimeSlotResponse createSlot(CreateEventTimeSlotRequest request) {
         User actor = getCurrentEventManager();
-
         if (request == null) {
             throw bad("Thiếu thông tin khung giờ");
         }
         validateId(request.eventId(), "Event ID");
         validateId(request.locationId(), "Location ID");
 
-        // Khóa event trước, rồi mới khóa địa điểm
         DonationEvent event = lockEvent(request.eventId());
         validateEventOwnership(event, actor);
         requireEditable(event);
@@ -61,7 +55,6 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
         DonationLocation location = lockLocation(request.locationId());
         requireActive(location);
         validateReservation(event, location, request.startAt(), request.endAt(), null);
-        validateLegacyLimit(event, request.startAt(), request.endAt(), request.capacity(), null);
 
         EventTimeSlot slot = new EventTimeSlot();
         slot.setEvent(event);
@@ -70,13 +63,8 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
         slot.setEndAt(request.endAt());
         slot.setCapacity(request.capacity());
         slot.setSlotStatus(SlotStatus.OPEN);
-
         return toResponse(slotRepo.save(slot));
     }
-
-    // =====================================================================
-    // Xem khung giờ
-    // =====================================================================
 
     @Override
     @Transactional(readOnly = true)
@@ -94,21 +82,14 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
                 .toList();
     }
 
-    // =====================================================================
-    // Cập nhật khung giờ
-    // =====================================================================
-
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public EventTimeSlotResponse updateSlot(Integer slotId, UpdateEventTimeSlotRequest request) {
         User actor = getCurrentEventManager();
         validateId(slotId, "Slot ID");
-
         if (request == null
-                || (request.locationId() == null
-                && request.startAt() == null
-                && request.endAt() == null
-                && request.capacity() == null)) {
+                || (request.locationId() == null && request.startAt() == null
+                && request.endAt() == null && request.capacity() == null)) {
             throw bad("Vui lòng nhập ít nhất một thông tin cần cập nhật");
         }
 
@@ -118,29 +99,25 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
         validateEventOwnership(event, actor);
         requireEditable(event);
 
-        // --- Gộp giá trị mới với giá trị hiện có ---
         Integer oldLocationId = slot.getLocation().getLocationId();
-        Integer newLocationId = request.locationId() == null ? oldLocationId : request.locationId();
+        Integer newLocationId = request.locationId() == null
+                ? oldLocationId : request.locationId();
         validateId(newLocationId, "Location ID");
 
         LocalDateTime start = request.startAt() == null ? slot.getStartAt() : request.startAt();
         LocalDateTime end = request.endAt() == null ? slot.getEndAt() : request.endAt();
         Integer capacity = request.capacity() == null ? slot.getCapacity() : request.capacity();
-
         validateSlot(event, start, end, capacity);
 
-        // --- Không cho đổi khi đã có người đăng ký ---
         boolean changed = !Objects.equals(oldLocationId, newLocationId)
                 || !Objects.equals(start, slot.getStartAt())
                 || !Objects.equals(end, slot.getEndAt())
                 || !Objects.equals(capacity, slot.getCapacity());
-
         if (changed && registrationRepo.countBySlot_SlotIdAndRegistrationStatus(
                 slotId, EventRegistrationStatus.REGISTERED) > 0) {
             throw conflict("Khung giờ đã có người đăng ký");
         }
 
-        // --- Khóa địa điểm ---
         // Khóa event trước, sau đó khóa các LocationID tăng dần để giảm deadlock.
         Map<Integer, DonationLocation> locked = new HashMap<>();
         for (Integer id : new TreeSet<>(List.of(oldLocationId, newLocationId))) {
@@ -148,22 +125,14 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
         }
         DonationLocation location = locked.get(newLocationId);
         requireActive(location);
-
         validateReservation(event, location, start, end, slotId);
-        validateLegacyLimit(event, start, end, capacity, slotId);
 
-        // --- Ghi vào entity ---
         slot.setLocation(location);
         slot.setStartAt(start);
         slot.setEndAt(end);
         slot.setCapacity(capacity);
-
         return toResponse(slotRepo.save(slot));
     }
-
-    // =====================================================================
-    // Đóng / mở khung giờ
-    // =====================================================================
 
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -198,7 +167,6 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
             throw conflict("Khung giờ đã ở trạng thái " + target);
         }
 
-        // Mở lại phải kiểm tra lại địa điểm và chồng lấn
         if (target == SlotStatus.OPEN) {
             DonationLocation location = lockLocation(slot.getLocation().getLocationId());
             requireActive(location);
@@ -207,13 +175,8 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
 
         // CLOSED chỉ đóng đăng ký, không giải phóng lịch địa điểm.
         slot.setSlotStatus(target);
-
         return toResponse(slotRepo.save(slot));
     }
-
-    // =====================================================================
-    // Validate
-    // =====================================================================
 
     private void requireEditable(DonationEvent event) {
         if (event.getApprovalStatus() != EventApprovalStatus.PENDING
@@ -224,16 +187,13 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
         }
     }
 
-    private void validateSlot(DonationEvent event, LocalDateTime start, LocalDateTime end, Integer capacity) {
-        if (start == null
-                || end == null
-                || !start.isAfter(LocalDateTime.now(VN))
-                || !end.isAfter(start)
-                || !start.toLocalDate().equals(end.toLocalDate())) {
+    private void validateSlot(DonationEvent event, LocalDateTime start,
+                              LocalDateTime end, Integer capacity) {
+        if (start == null || end == null || !start.isAfter(LocalDateTime.now(VN))
+                || !end.isAfter(start) || !start.toLocalDate().equals(end.toLocalDate())) {
             throw bad("Khung giờ phải ở tương lai, cùng ngày và giờ kết thúc sau giờ bắt đầu");
         }
-        if (event.getStartDateTime() == null
-                || event.getEndDateTime() == null
+        if (event.getStartDateTime() == null || event.getEndDateTime() == null
                 || start.isBefore(event.getStartDateTime())
                 || end.isAfter(event.getEndDateTime())) {
             throw bad("Khung giờ phải nằm trong thời gian sự kiện");
@@ -241,8 +201,8 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
         if (capacity == null || capacity <= 0) {
             throw bad("Sức chứa phải lớn hơn 0");
         }
-        if (event.getRegistrationCloseAt() == null
-                || !event.getRegistrationCloseAt().isBefore(start)) {
+        if (event.getRegistrationDeadline() == null
+                || !event.getRegistrationDeadline().isBefore(start)) {
             throw bad("Hạn đăng ký phải trước giờ bắt đầu khung giờ");
         }
     }
@@ -250,10 +210,9 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
     private void validateReservation(DonationEvent event, DonationLocation location,
                                      LocalDateTime start, LocalDateTime end, Integer excludedId) {
         LocalDateTime dayStart = start.toLocalDate().atStartOfDay();
-
         for (EventTimeSlot other : slotRepo.findHeldSlots(
-                location.getLocationId(), dayStart, dayStart.plusDays(1), HOLDING, EventStatus.CANCELLED)) {
-
+                location.getLocationId(), dayStart, dayStart.plusDays(1),
+                HOLDING, EventStatus.CANCELLED)) {
             if (excludedId != null && excludedId.equals(other.getSlotId())) {
                 continue;
             }
@@ -266,46 +225,9 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
         }
     }
 
-    // Chỉ 04.3A: giữ hai giới hạn cũ để tương thích Approval/Event hiện tại.
-    // 04.3B bỏ toàn bộ helper này cùng event.capacity và overlap toàn sự kiện.
-    private void validateLegacyLimit(DonationEvent event, LocalDateTime start, LocalDateTime end,
-                                     Integer capacity, Integer excludedId) {
-        long total = capacity;
-
-        for (EventTimeSlot other : slotRepo.findByEvent_EventIdOrderByStartAtAsc(event.getEventId())) {
-            if (excludedId != null && excludedId.equals(other.getSlotId())) {
-                continue;
-            }
-            if (overlaps(start, end, other)) {
-                throw conflict("Khung giờ trùng trong sự kiện (giới hạn chuyển tiếp)");
-            }
-            total += other.getCapacity();
-        }
-
-        if (event.getCapacity() == null || total > event.getCapacity()) {
-            throw conflict("Tổng sức chứa vượt giới hạn sự kiện (giới hạn chuyển tiếp)");
-        }
-    }
-
     private boolean overlaps(LocalDateTime start, LocalDateTime end, EventTimeSlot other) {
         return start.isBefore(other.getEndAt()) && end.isAfter(other.getStartAt());
     }
-
-    private void requireActive(DonationLocation location) {
-        if (location.getLocationStatus() != LocationStatus.ACTIVE) {
-            throw bad("Địa điểm đã ngừng hoạt động");
-        }
-    }
-
-    private void validateId(Integer id, String name) {
-        if (id == null || id <= 0) {
-            throw bad(name + " không hợp lệ");
-        }
-    }
-
-    // =====================================================================
-    // Loaders
-    // =====================================================================
 
     private DonationEvent lockEvent(Integer id) {
         return eventRepo.findByIdForUpdate(id)
@@ -322,9 +244,17 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
                 .orElseThrow(() -> notFound("Không tìm thấy địa điểm"));
     }
 
-    // =====================================================================
-    // Exception helpers
-    // =====================================================================
+    private void requireActive(DonationLocation location) {
+        if (location.getLocationStatus() != LocationStatus.ACTIVE) {
+            throw bad("Địa điểm đã ngừng hoạt động");
+        }
+    }
+
+    private void validateId(Integer id, String name) {
+        if (id == null || id <= 0) {
+            throw bad(name + " không hợp lệ");
+        }
+    }
 
     private ResponseStatusException bad(String message) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
@@ -338,10 +268,6 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, message);
     }
 
-    // =====================================================================
-    // Mapping
-    // =====================================================================
-
     private EventTimeSlotResponse toResponse(EventTimeSlot slot) {
         DonationLocation location = slot.getLocation();
         return new EventTimeSlotResponse(
@@ -353,14 +279,9 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
                 slot.getStartAt(),
                 slot.getEndAt(),
                 slot.getCapacity(),
-                slot.getSlotStatus(),
-                slot.getCreatedAt()
+                slot.getSlotStatus()
         );
     }
-
-    // =====================================================================
-    // Xác thực / phân quyền
-    // =====================================================================
 
     private User getCurrentEventManager() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -381,13 +302,11 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
         User user = userRepo.findByIdWithRole(userId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED, "Không tìm thấy tài khoản"));
-
         RoleName role = user.getRole() == null ? null : user.getRole().getRoleName();
         if (role != RoleName.MEDICAL && role != RoleName.STAFF) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Chỉ MEDICAL hoặc STAFF có quyền được quản lý sự kiện");
         }
-
         if (user.getUserStatus() != UserStatus.ACTIVE
                 || !Boolean.TRUE.equals(user.getEmailVerified())
                 || user.isMustChangePassword()
@@ -395,26 +314,22 @@ public class EventTimeSlotServiceImpl implements EventTimeSlotService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Tài khoản hoặc đơn vị chưa đủ điều kiện hoạt động");
         }
-
-        if (role == RoleName.STAFF
-                && !permissionService.hasPermission(userId, PermissionCode.STAFF_MANAGE_EVENTS)) {
+        if (role == RoleName.STAFF && !permissionService.hasPermission(
+                userId, PermissionCode.STAFF_MANAGE_EVENTS)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Nhân viên chưa có quyền quản lý sự kiện");
         }
-
         return user;
     }
 
     private MedicalUnit unitOf(User actor) {
         return actor.getRole().getRoleName() == RoleName.MEDICAL
-                ? actor.getMedicalUnit()
-                : actor.getEmployee().getMedicalUnit();
+                ? actor.getMedicalUnit() : actor.getEmployee().getMedicalUnit();
     }
 
     private void validateEventOwnership(DonationEvent event, User actor) {
         if (event.getMedicalUnit() == null
-                || !Objects.equals(
-                event.getMedicalUnit().getMedicalUnitId(),
+                || !Objects.equals(event.getMedicalUnit().getMedicalUnitId(),
                 unitOf(actor).getMedicalUnitId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Bạn không có quyền quản lý sự kiện này");

@@ -1,4 +1,3 @@
-
 package com.example.blooddonation.service;
 
 import com.example.blooddonation.dto.CreateEventRegistrationRequest;
@@ -23,6 +22,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -45,8 +45,8 @@ class EventRegistrationServiceTest {
         EventTimeSlot slot = new EventTimeSlot();
         slot.setSlotId(SLOT_ID);
         slot.setEvent(event);
-        slot.setStartAt(LocalDateTime.now().plusDays(2));
-        slot.setEndAt(LocalDateTime.now().plusDays(2).plusHours(1));
+        slot.setStartAt(LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(2));
+        slot.setEndAt(LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(2).plusHours(1));
 
         EventRegistration registration = new EventRegistration();
         registration.setRegistrationId(10);
@@ -60,7 +60,7 @@ class EventRegistrationServiceTest {
                 CheckInStatus.NOT_CHECKED_IN
         );
         registration.setQrCodeToken("old-qr-token");
-        registration.setRegisteredAt(LocalDateTime.now().minusDays(1));
+        registration.setRegisteredAt(LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1));
 
         return registration;
     }
@@ -109,7 +109,7 @@ class EventRegistrationServiceTest {
 
         SecurityContextHolder.getContext()
                 .setAuthentication(
-                        new JwtAuthenticationToken(jwt)
+                        new JwtAuthenticationToken(jwt, List.of())
                 );
 
         Role role = new Role();
@@ -131,7 +131,7 @@ class EventRegistrationServiceTest {
     // Giả lập sự kiện và khung giờ hợp lệ
     private EventTimeSlot mockValidEventAndSlot() {
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 
         DonationEvent event = new DonationEvent();
         event.setEventId(EVENT_ID);
@@ -142,7 +142,7 @@ class EventRegistrationServiceTest {
         event.setEndDateTime(
                 now.plusDays(2).plusHours(6)
         );
-        event.setCapacity(100);
+        event.setRegistrationDeadline(now.plusDays(1));
 
         when(eventRepo.findByIdForUpdate(EVENT_ID))
                 .thenReturn(Optional.of(event));
@@ -156,7 +156,7 @@ class EventRegistrationServiceTest {
         slot.setEndAt(
                 now.plusDays(2).plusHours(2)
         );
-        slot.setMaxParticipants(20);
+        slot.setCapacity(20);
         slot.setSlotStatus(SlotStatus.OPEN);
 
         when(slotRepo.findBySlotIdAndEvent_EventId(
@@ -224,12 +224,6 @@ class EventRegistrationServiceTest {
                 .findByEvent_EventIdAndUser_UserId(
                         EVENT_ID, USER_ID
                 )).thenReturn(Optional.empty());
-
-        when(registrationRepo
-                .countByEvent_EventIdAndRegistrationStatus(
-                        EVENT_ID,
-                        EventRegistrationStatus.REGISTERED
-                )).thenReturn(0L);
 
         when(registrationRepo
                 .countBySlot_SlotIdAndRegistrationStatus(
@@ -363,14 +357,7 @@ class EventRegistrationServiceTest {
                         EVENT_ID, USER_ID
                 )).thenReturn(Optional.empty());
 
-        // 5. Sự kiện vẫn còn chỗ
-        when(registrationRepo
-                .countByEvent_EventIdAndRegistrationStatus(
-                        EVENT_ID,
-                        EventRegistrationStatus.REGISTERED
-                )).thenReturn(10L);
-
-        // 6. Khung giờ đã đủ 20/20 người
+        // 5. Khung giờ đã đủ 20/20 người
         when(registrationRepo
                 .countBySlot_SlotIdAndRegistrationStatus(
                         SLOT_ID,
@@ -383,7 +370,7 @@ class EventRegistrationServiceTest {
                         SLOT_ID
                 );
 
-        // 7. Kiểm tra Service từ chối đăng ký
+        // 6. Kiểm tra Service từ chối đăng ký
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
                 () -> registrationService.register(request)
@@ -406,7 +393,7 @@ class EventRegistrationServiceTest {
         // 1. USER hợp lệ
         mockAuthenticatedUser();
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 
         // 2. Tạo sự kiện đã được duyệt
         DonationEvent event = new DonationEvent();
@@ -421,8 +408,7 @@ class EventRegistrationServiceTest {
         );
 
         // Nhưng thời gian đăng ký đã kết thúc
-        event.setRegistrationOpenAt(now.minusDays(5));
-        event.setRegistrationCloseAt(now.minusDays(1));
+        event.setRegistrationDeadline(now.minusDays(1));
 
         when(eventRepo.findByIdForUpdate(EVENT_ID))
                 .thenReturn(Optional.of(event));
@@ -470,7 +456,7 @@ class EventRegistrationServiceTest {
                 .thenReturn(Optional.of(health));
 
         // 5. Giả lập chưa đủ Cooldown
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 
         var cooldown = new DonationCooldownService.CooldownResult(
                 false,
@@ -578,7 +564,7 @@ class EventRegistrationServiceTest {
 
         EventRegistration registration = createRegistration();
         registration.getSlot().setStartAt(
-                LocalDateTime.now().minusMinutes(1)
+                LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusMinutes(1)
         );
 
         when(registrationRepo.findById(10))
@@ -643,7 +629,7 @@ class EventRegistrationServiceTest {
         EventRegistration registration1 = createRegistration();
         registration1.setRegistrationId(11);
         registration1.setRegisteredAt(
-                LocalDateTime.now().minusDays(1)
+                LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1)
         );
         registration1.setRegistrationStatus(
                 EventRegistrationStatus.REGISTERED
@@ -653,7 +639,7 @@ class EventRegistrationServiceTest {
         EventRegistration registration2 = createRegistration();
         registration2.setRegistrationId(10);
         registration2.setRegisteredAt(
-                LocalDateTime.now().minusDays(5)
+                LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(5)
         );
         registration2.setRegistrationStatus(
                 EventRegistrationStatus.CANCELLED
@@ -697,6 +683,34 @@ class EventRegistrationServiceTest {
         // 9. Kiểm tra quyền sở hữu dữ liệu trả về
         assertEquals(USER_ID, result.get(0).userId());
         assertEquals(USER_ID, result.get(1).userId());
+    }
+
+    // Hạn đăng ký là bắt buộc: không cho đăng ký nếu dữ liệu legacy bị thiếu.
+    @Test
+    void missingRegistrationDeadlineShouldBeRejected() {
+        mockAuthenticatedUser();
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+
+        DonationEvent event = new DonationEvent();
+        event.setEventId(EVENT_ID);
+        event.setApprovalStatus(EventApprovalStatus.APPROVED);
+        event.setEventStatus(EventStatus.OPEN);
+        event.setStartDateTime(now.plusDays(2));
+        event.setEndDateTime(now.plusDays(2).plusHours(6));
+        event.setRegistrationDeadline(null);
+
+        when(eventRepo.findByIdForUpdate(EVENT_ID)).thenReturn(Optional.of(event));
+
+        var request = new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID);
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> registrationService.register(request)
+        );
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        assertEquals("Sự kiện đã đóng đăng ký", exception.getReason());
+        org.mockito.Mockito.verifyNoInteractions(
+                slotRepo, citizenRepo, donorRepo, healthRepo, cooldownService, registrationRepo
+        );
     }
 
 }

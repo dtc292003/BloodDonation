@@ -4,7 +4,6 @@ import com.example.blooddonation.dto.CreateDonationEventRequest;
 import com.example.blooddonation.dto.DonationEventResponse;
 import com.example.blooddonation.dto.UpdateDonationEventRequest;
 import com.example.blooddonation.entity.DonationEvent;
-import com.example.blooddonation.entity.DonationLocation;
 import com.example.blooddonation.entity.Employee;
 import com.example.blooddonation.entity.EventRegistration;
 import com.example.blooddonation.entity.EventTimeSlot;
@@ -14,12 +13,10 @@ import com.example.blooddonation.enums.CheckInStatus;
 import com.example.blooddonation.enums.EventApprovalStatus;
 import com.example.blooddonation.enums.EventRegistrationStatus;
 import com.example.blooddonation.enums.EventStatus;
-import com.example.blooddonation.enums.LocationStatus;
 import com.example.blooddonation.enums.PermissionCode;
 import com.example.blooddonation.enums.RoleName;
 import com.example.blooddonation.enums.UserStatus;
 import com.example.blooddonation.repository.DonationEventRepository;
-import com.example.blooddonation.repository.DonationLocationRepository;
 import com.example.blooddonation.repository.EventRegistrationRepository;
 import com.example.blooddonation.repository.EventTimeSlotRepository;
 import com.example.blooddonation.repository.UserRepository;
@@ -31,6 +28,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -48,48 +46,35 @@ public class DonationEventServiceImpl implements DonationEventService {
 
     private final DonationEventRepository eventRepo;
     private final UserRepository userRepo;
-    private final DonationLocationRepository locationRepo;
     private final EventRegistrationRepository registrationRepo;
     private final EventTimeSlotRepository slotRepo;
     private final PermissionService permissionService;
 
-    // =====================================================================
-    // Tạo sự kiện
-    // =====================================================================
-
-    // MEDICAL hoặc STAFF có quyền tạo sự kiện. API vẫn đóng đến module slot.
+    // MEDICAL hoặc STAFF có quyền tạo sự kiện. API vẫn đóng trong checkpoint 04.3B.
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public DonationEventResponse createEvent(CreateDonationEventRequest request) {
         User actor = getCurrentEventManager();
         validateEventRequest(request);
 
         MedicalUnit medicalUnit = unitOf(actor);
-        DonationLocation location = getValidLocation(request.locationId());
 
         DonationEvent event = new DonationEvent();
         event.setMedicalUnit(medicalUnit);
         event.setCreatedByEmployee(actor.getRole().getRoleName() == RoleName.STAFF
                 ? actor.getEmployee() : null);
-        event.setLocation(location);
         event.setEventName(request.eventName().trim());
         event.setDescription(request.description());
         event.setDonationType(request.donationType());
         event.setBannerUrl(request.bannerUrl());
         event.setStartDateTime(request.startDateTime());
         event.setEndDateTime(request.endDateTime());
-        event.setRegistrationOpenAt(request.registrationOpenAt());
-        event.setRegistrationCloseAt(request.registrationCloseAt());
-        event.setCapacity(request.capacity());
+        event.setRegistrationDeadline(request.registrationDeadline());
         event.setApprovalStatus(EventApprovalStatus.PENDING);
         event.setEventStatus(EventStatus.DRAFT);
 
         return toResponse(eventRepo.saveAndFlush(event));
     }
-
-    // =====================================================================
-    // Xem sự kiện
-    // =====================================================================
 
     // Giữ nguyên tên method cũ để tương thích DonationEventController hiện tại.
     @Override
@@ -102,7 +87,6 @@ public class DonationEventServiceImpl implements DonationEventService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Không tìm thấy sự kiện"));
         validateEventOwnership(event, actor);
-
         return toResponse(event);
     }
 
@@ -110,7 +94,6 @@ public class DonationEventServiceImpl implements DonationEventService {
     @Transactional(readOnly = true)
     public List<DonationEventResponse> getMyEvents() {
         User actor = getCurrentEventManager();
-
         return eventRepo
                 .findByMedicalUnit_MedicalUnitIdOrderByCreatedAtDesc(
                         unitOf(actor).getMedicalUnitId())
@@ -119,17 +102,12 @@ public class DonationEventServiceImpl implements DonationEventService {
                 .toList();
     }
 
-    // =====================================================================
-    // Cập nhật sự kiện
-    // =====================================================================
-
     // Cập nhật sự kiện PENDING/DRAFT; khóa event để đồng bộ với thao tác slot.
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public DonationEventResponse updateEvent(Integer eventId, UpdateDonationEventRequest request) {
         User actor = getCurrentEventManager();
         validateId(eventId, "Event ID");
-
         if (request == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Thiếu dữ liệu cập nhật sự kiện");
@@ -150,9 +128,6 @@ public class DonationEventServiceImpl implements DonationEventService {
                     "Không thể chỉnh sửa sự kiện đã bắt đầu");
         }
 
-        // --- Gộp giá trị mới với giá trị hiện có ---
-        Integer locationId = request.locationId() != null
-                ? request.locationId() : event.getLocation().getLocationId();
         String eventName = request.eventName() != null
                 ? request.eventName().trim() : event.getEventName();
         String description = request.description() != null
@@ -161,67 +136,37 @@ public class DonationEventServiceImpl implements DonationEventService {
                 ? request.startDateTime() : event.getStartDateTime();
         LocalDateTime endDateTime = request.endDateTime() != null
                 ? request.endDateTime() : event.getEndDateTime();
-        LocalDateTime registrationOpenAt = request.registrationOpenAt() != null
-                ? request.registrationOpenAt() : event.getRegistrationOpenAt();
-        LocalDateTime registrationCloseAt = request.registrationCloseAt() != null
-                ? request.registrationCloseAt() : event.getRegistrationCloseAt();
-        Integer capacity = request.capacity() != null
-                ? request.capacity() : event.getCapacity();
+        LocalDateTime deadline = request.registrationDeadline() != null
+                ? request.registrationDeadline() : event.getRegistrationDeadline();
+        var donationType = request.donationType() != null
+                ? request.donationType() : event.getDonationType();
 
-        // --- Validate dữ liệu sau khi gộp ---
-        validateBanner(request.bannerUrl());
-        validateEventRequest(new CreateDonationEventRequest(
-                locationId, eventName, description,
-                startDateTime, endDateTime,
-                registrationOpenAt, registrationCloseAt, capacity));
+        validateEventRequest(new CreateDonationEventRequest(eventName, description,
+                startDateTime, endDateTime, deadline, donationType, request.bannerUrl()));
 
-        DonationLocation location = getValidLocation(locationId);
-
-        // --- Kiểm tra các slot đã tạo ---
-        // Phải kiểm tra các slot đã tạo trước khi thay đổi giờ/capacity sự kiện.
         List<EventTimeSlot> slots = slotRepo.findByEvent_EventIdOrderByStartAtAsc(eventId);
-        long totalSlotCapacity = 0;
-
         for (EventTimeSlot slot : slots) {
             if (slot.getStartAt().isBefore(startDateTime)
-                    || slot.getEndAt().isAfter(endDateTime)) {
+                    || slot.getEndAt().isAfter(endDateTime)
+                    || !deadline.isBefore(slot.getStartAt())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "Thời gian mới của sự kiện không bao phủ tất cả khung giờ đã tạo");
+                        "Thời gian hoặc hạn đăng ký mới không phù hợp với khung giờ đã tạo");
             }
-            totalSlotCapacity += slot.getMaxParticipants();
         }
 
-        // Tính cả slot CLOSED để mở lại slot không phá vỡ giới hạn.
-        if (totalSlotCapacity > capacity) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Sức chứa sự kiện không được nhỏ hơn tổng sức chứa các khung giờ");
-        }
-
-        // --- Ghi vào entity ---
-        event.setLocation(location);
         event.setEventName(eventName);
         event.setDescription(description);
-        if (request.donationType() != null) {
-            event.setDonationType(request.donationType());
-        }
-        if (request.bannerUrl() != null) {
-            event.setBannerUrl(request.bannerUrl());
-        }
+        if (request.donationType() != null) event.setDonationType(request.donationType());
+        if (request.bannerUrl() != null) event.setBannerUrl(request.bannerUrl());
         event.setStartDateTime(startDateTime);
         event.setEndDateTime(endDateTime);
-        event.setRegistrationOpenAt(registrationOpenAt);
-        event.setRegistrationCloseAt(registrationCloseAt);
-        event.setCapacity(capacity);
+        event.setRegistrationDeadline(deadline);
 
         return toResponse(eventRepo.saveAndFlush(event));
     }
 
-    // =====================================================================
-    // Hủy sự kiện
-    // =====================================================================
-
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public DonationEventResponse cancelEvent(Integer eventId) {
         User actor = getCurrentEventManager();
         validateId(eventId, "Event ID");
@@ -246,8 +191,6 @@ public class DonationEventServiceImpl implements DonationEventService {
         List<EventRegistration> registrations = registrationRepo
                 .findByEvent_EventIdAndRegistrationStatus(
                         eventId, EventRegistrationStatus.REGISTERED);
-
-        // Kiểm tra hết trước, rồi mới sửa dữ liệu
         for (EventRegistration registration : registrations) {
             if (registration.getCheckInStatus() == CheckInStatus.CHECKED_IN) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -262,14 +205,9 @@ public class DonationEventServiceImpl implements DonationEventService {
         }
 
         event.setEventStatus(EventStatus.CANCELLED);
-
         // @Transactional tự lưu các Entity EventRegistration đang managed.
         return toResponse(eventRepo.saveAndFlush(event));
     }
-
-    // =====================================================================
-    // Xác thực / phân quyền
-    // =====================================================================
 
     private User getCurrentEventManager() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -290,13 +228,11 @@ public class DonationEventServiceImpl implements DonationEventService {
         User user = userRepo.findByIdWithRole(userId)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED, "Không tìm thấy tài khoản"));
-
         RoleName role = user.getRole() == null ? null : user.getRole().getRoleName();
         if (role != RoleName.MEDICAL && role != RoleName.STAFF) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Chỉ MEDICAL hoặc STAFF có quyền được quản lý sự kiện");
         }
-
         if (user.getUserStatus() != UserStatus.ACTIVE
                 || !Boolean.TRUE.equals(user.getEmailVerified())
                 || user.isMustChangePassword()
@@ -304,51 +240,26 @@ public class DonationEventServiceImpl implements DonationEventService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Tài khoản hoặc đơn vị chưa đủ điều kiện hoạt động");
         }
-
-        if (role == RoleName.STAFF
-                && !permissionService.hasPermission(userId, PermissionCode.STAFF_MANAGE_EVENTS)) {
+        if (role == RoleName.STAFF && !permissionService.hasPermission(
+                userId, PermissionCode.STAFF_MANAGE_EVENTS)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Nhân viên chưa có quyền quản lý sự kiện");
         }
-
         return user;
     }
 
     private MedicalUnit unitOf(User actor) {
         return actor.getRole().getRoleName() == RoleName.MEDICAL
-                ? actor.getMedicalUnit()
-                : actor.getEmployee().getMedicalUnit();
+                ? actor.getMedicalUnit() : actor.getEmployee().getMedicalUnit();
     }
 
     private void validateEventOwnership(DonationEvent event, User actor) {
         if (event.getMedicalUnit() == null
-                || !Objects.equals(
-                event.getMedicalUnit().getMedicalUnitId(),
+                || !Objects.equals(event.getMedicalUnit().getMedicalUnitId(),
                 unitOf(actor).getMedicalUnitId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Bạn không có quyền quản lý sự kiện này");
         }
-    }
-
-    // =====================================================================
-    // Validate
-    // =====================================================================
-
-    private DonationLocation getValidLocation(Integer locationId) {
-        validateId(locationId, "Location ID");
-
-        DonationLocation location = locationRepo.findById(locationId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Không tìm thấy địa điểm tổ chức"));
-
-        if (location.getLocationStatus() != LocationStatus.ACTIVE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Địa điểm tổ chức không còn hoạt động");
-        }
-
-        // Danh mục dùng chung: không kiểm tra owner MedicalUnit của địa điểm.
-        // Quyền quản lý sự kiện vẫn được kiểm tra ở getCurrentEventManager/validateEventOwnership.
-        return location;
     }
 
     private void validateEventRequest(CreateDonationEventRequest request) {
@@ -356,9 +267,7 @@ public class DonationEventServiceImpl implements DonationEventService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Thiếu dữ liệu tạo sự kiện");
         }
-
         validateBanner(request.bannerUrl());
-        validateId(request.locationId(), "Location ID");
 
         String eventName = request.eventName();
         if (eventName == null || eventName.isBlank()
@@ -369,24 +278,21 @@ public class DonationEventServiceImpl implements DonationEventService {
 
         LocalDateTime start = request.startDateTime();
         LocalDateTime end = request.endDateTime();
-        LocalDateTime open = request.registrationOpenAt();
-        LocalDateTime close = request.registrationCloseAt();
-
-        if (start == null || end == null
-                || !start.isAfter(LocalDateTime.now(ZONE))
-                || !end.isAfter(start)) {
+        LocalDateTime deadline = request.registrationDeadline();
+        LocalDateTime now = LocalDateTime.now(ZONE);
+        if (start == null || end == null || !start.isAfter(now) || !end.isAfter(start)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Thời gian diễn ra sự kiện không hợp lệ");
         }
-        if (open == null || close == null
-                || !open.isBefore(close)
-                || close.isAfter(start)) {
+        // Khi chưa có slot, hạn phải trước thời điểm kết thúc sự kiện.
+        // Khi có slot, update/create slot kiểm tra hạn trước từng slot.
+        if (deadline == null || !deadline.isAfter(now) || !deadline.isBefore(end)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Thời gian mở và đóng đăng ký không hợp lệ");
+                    "Hạn đăng ký không hợp lệ");
         }
-        if (request.capacity() == null || request.capacity() <= 0) {
+        if (request.donationType() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Sức chứa phải lớn hơn 0");
+                    "Vui lòng chọn loại hiến máu");
         }
     }
 
@@ -404,33 +310,38 @@ public class DonationEventServiceImpl implements DonationEventService {
         }
     }
 
-    // =====================================================================
-    // Mapping
-    // =====================================================================
-
     private DonationEventResponse toResponse(DonationEvent event) {
+        List<EventTimeSlot> slots =
+                slotRepo.findByEvent_EventIdOrderByStartAtAsc(
+                        event.getEventId()
+                );
+
         return new DonationEventResponse(
                 event.getEventId(),
                 event.getMedicalUnit().getMedicalUnitId(),
-                event.getLocation().getLocationId(),
+                slots.stream()
+                        .map(slot -> slot.getLocation().getLocationId())
+                        .distinct()
+                        .toList(),
                 creatorUserId(event),
-                event.getEventName(),
-                event.getDescription(),
-                event.getStartDateTime(),
-                event.getEndDateTime(),
-                event.getRegistrationOpenAt(),
-                event.getRegistrationCloseAt(),
-                event.getCapacity(),
-                event.getApprovalStatus(),
-                event.getEventStatus(),
-                event.getCreatedAt(),
-                event.getUpdatedAt(),
                 employeeId(event.getCreatedByEmployee()),
                 employeeId(event.getReviewedByEmployee()),
+                event.getEventName(),
+                event.getDescription(),
+                event.getBannerUrl(),
+                event.getDonationType(),
+                event.getStartDateTime(),
+                event.getEndDateTime(),
+                event.getRegistrationDeadline(),
+                slots.stream()
+                        .mapToLong(EventTimeSlot::getCapacity)
+                        .sum(),
+                event.getApprovalStatus(),
+                event.getEventStatus(),
                 event.getReviewedAt(),
                 event.getReviewReason(),
-                event.getDonationType(),
-                event.getBannerUrl()
+                event.getCreatedAt(),
+                event.getUpdatedAt()
         );
     }
 

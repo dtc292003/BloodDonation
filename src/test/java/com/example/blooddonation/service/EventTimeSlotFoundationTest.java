@@ -43,7 +43,7 @@ class EventTimeSlotFoundationTest {
         event = new DonationEvent(); event.setEventId(EVENT); event.setMedicalUnit(unit);
         event.setApprovalStatus(EventApprovalStatus.PENDING); event.setEventStatus(EventStatus.DRAFT);
         event.setStartDateTime(start.minusHours(1)); event.setEndDateTime(start.plusHours(5));
-        event.setRegistrationCloseAt(start.minusDays(1)); event.setCapacity(100);
+        event.setRegistrationDeadline(start.minusDays(1));
         location = new DonationLocation(); location.setLocationId(LOC);
         location.setLocationStatus(LocationStatus.ACTIVE);
         location.setLocationName("Test"); location.setAddress("Test");
@@ -112,7 +112,7 @@ class EventTimeSlotFoundationTest {
     }
     @Test void adjacentSlotsAllowed() {
         actor(RoleName.MEDICAL); eventLock(); locationLock(); EventTimeSlot adjacent = other(EVENT, start.plusHours(1), start.plusHours(2));
-        holds(List.of(adjacent)); when(slotRepo.findByEvent_EventIdOrderByStartAtAsc(EVENT)).thenReturn(List.of(adjacent)); saveOk();
+        holds(List.of(adjacent)); saveOk();
         assertEquals(20, service.createSlot(request()).capacity());
     }
     @Test void crossMidnightRejected() {
@@ -121,11 +121,11 @@ class EventTimeSlotFoundationTest {
         verifyNoInteractions(locationRepo);
     }
     @Test void deadlineMustBeBeforeSlot() {
-        actor(RoleName.MEDICAL); eventLock(); event.setRegistrationCloseAt(start);
+        actor(RoleName.MEDICAL); eventLock(); event.setRegistrationDeadline(start);
         status(HttpStatus.BAD_REQUEST, () -> service.createSlot(request())); verifyNoInteractions(locationRepo);
     }
-    @Test void capacityAliasUsesSameField() {
-        EventTimeSlot slot = new EventTimeSlot(); slot.setMaxParticipants(25);
-        assertEquals(25, slot.getCapacity()); slot.setCapacity(30); assertEquals(30, slot.getMaxParticipants());
+    @Test void capacityIsNotLimitedByFormerEventCapacity() {
+        actor(RoleName.MEDICAL); eventLock(); locationLock(); holds(List.of()); saveOk();
+        assertEquals(250, service.createSlot(new CreateEventTimeSlotRequest(EVENT, LOC, start, start.plusHours(1), 250)).capacity());
     }
 }
