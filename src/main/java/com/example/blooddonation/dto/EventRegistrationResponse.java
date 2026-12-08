@@ -18,10 +18,9 @@ public record EventRegistrationResponse(
         String qrCodeToken,
         LocalDateTime registeredAt,
         LocalDateTime checkedInAt,
-
         LocalDateTime cancelledAt,
-
-        LocalDateTime updatedAt
-
-) {
-}
+        LocalDateTime updatedAt,
+        Integer donorProfileId,
+        LocalDateTime createdAt,
+        String notes
+) {}

@@ -10,26 +10,34 @@ import java.util.Optional;
 
 @Repository
 public interface EventRegistrationRepository extends JpaRepository<EventRegistration, Integer> {
-    // Tìm đăng ký User trong sự kiện
-    Optional<EventRegistration> findByEvent_EventIdAndUser_UserId(
+
+    // Tìm đăng ký của DonorProfile trong sự kiện
+    Optional<EventRegistration> findByEvent_EventIdAndDonorProfile_DonorProfileId(
             Integer eventId,
-            Integer userId
+            Integer donorProfileId
     );
 
-    //Đếm số người đăng ký trong sự kiện
+    // Đếm số người đăng ký trong sự kiện
     long countByEvent_EventIdAndRegistrationStatus(
             Integer eventId,
             EventRegistrationStatus status
     );
 
-    //Đếm số người đăng ký trong khung giờ
+    // Đếm số người đăng ký trong khung giờ
     long countBySlot_SlotIdAndRegistrationStatus(
             Integer slotId,
             EventRegistrationStatus status
     );
 
-    //Lấy lịch sử đăng ký sự kiện của User
-    List<EventRegistration> findByUser_UserIdOrderByRegisteredAtDesc(
+    // Lấy lịch sử đăng ký sự kiện của User
+    List<EventRegistration> findByDonorProfile_Citizen_User_UserIdOrderByRegisteredAtDesc(
             Integer userId
     );
+
+    List<EventRegistration> findByEvent_EventIdAndRegistrationStatus(
+            Integer eventId,
+            EventRegistrationStatus registrationStatus
+    );
+
+    Optional<EventRegistration> findByQrCodeToken(String qrCodeToken);
 }

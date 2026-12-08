@@ -1,6 +1,7 @@
 package com.example.blooddonation.service;
 
 import com.example.blooddonation.dto.CreateEventRegistrationRequest;
+import com.example.blooddonation.service.impl.EventRegistrationServiceImpl;
 import com.example.blooddonation.entity.*;
 import com.example.blooddonation.enums.*;
 import com.example.blooddonation.exception.DuplicateResourceException;
@@ -50,7 +51,13 @@ class EventRegistrationServiceTest {
 
         EventRegistration registration = new EventRegistration();
         registration.setRegistrationId(10);
-        registration.setUser(user);
+        Citizen citizen = new Citizen();
+        citizen.setCitizenId(CITIZEN_ID);
+        citizen.setUser(user);
+        DonorProfile donor = new DonorProfile();
+        donor.setDonorProfileId(DONOR_ID);
+        donor.setCitizen(citizen);
+        registration.setDonorProfile(donor);
         registration.setEvent(event);
         registration.setSlot(slot);
         registration.setRegistrationStatus(
@@ -91,7 +98,7 @@ class EventRegistrationServiceTest {
     private DonationCooldownService cooldownService;
 
     @InjectMocks
-    private EventRegistrationService registrationService;
+    private EventRegistrationServiceImpl registrationService;
 
     private static final Integer USER_ID = 23;
     private static final Integer EVENT_ID = 1;
@@ -221,8 +228,8 @@ class EventRegistrationServiceTest {
         mockValidDonorAndHealth();
 
         when(registrationRepo
-                .findByEvent_EventIdAndUser_UserId(
-                        EVENT_ID, USER_ID
+                .findByEvent_EventIdAndDonorProfile_DonorProfileId(
+                        EVENT_ID, DONOR_ID
                 )).thenReturn(Optional.empty());
 
         when(registrationRepo
@@ -245,6 +252,7 @@ class EventRegistrationServiceTest {
 
         assertNotNull(result);
         assertEquals(USER_ID, result.userId());
+        assertEquals(DONOR_ID, result.donorProfileId());
         assertEquals(EVENT_ID, result.eventId());
         assertEquals(SLOT_ID, result.SlotId());
 
@@ -286,8 +294,8 @@ class EventRegistrationServiceTest {
         );
 
         when(registrationRepo
-                .findByEvent_EventIdAndUser_UserId(
-                        EVENT_ID, USER_ID
+                .findByEvent_EventIdAndDonorProfile_DonorProfileId(
+                        EVENT_ID, DONOR_ID
                 )).thenReturn(Optional.of(existing));
 
         var request = new CreateEventRegistrationRequest(
@@ -353,8 +361,8 @@ class EventRegistrationServiceTest {
 
         // 4. USER chưa đăng ký sự kiện
         when(registrationRepo
-                .findByEvent_EventIdAndUser_UserId(
-                        EVENT_ID, USER_ID
+                .findByEvent_EventIdAndDonorProfile_DonorProfileId(
+                        EVENT_ID, DONOR_ID
                 )).thenReturn(Optional.empty());
 
         // 5. Khung giờ đã đủ 20/20 người
@@ -523,7 +531,7 @@ class EventRegistrationServiceTest {
         mockAuthenticatedUser();
 
         EventRegistration registration = createRegistration();
-        registration.getUser().setUserId(99);
+        registration.getDonorProfile().getCitizen().getUser().setUserId(99);
 
         when(registrationRepo.findById(10))
                 .thenReturn(Optional.of(registration));
@@ -608,7 +616,7 @@ class EventRegistrationServiceTest {
 
         // 2. Repository trả về danh sách rỗng
         when(registrationRepo
-                .findByUser_UserIdOrderByRegisteredAtDesc(USER_ID))
+                .findByDonorProfile_Citizen_User_UserIdOrderByRegisteredAtDesc(USER_ID))
                 .thenReturn(List.of());
 
         // 3. Gọi Service
@@ -647,7 +655,7 @@ class EventRegistrationServiceTest {
 
         // 4. Giả lập Repository trả về mới nhất trước
         when(registrationRepo
-                .findByUser_UserIdOrderByRegisteredAtDesc(USER_ID))
+                .findByDonorProfile_Citizen_User_UserIdOrderByRegisteredAtDesc(USER_ID))
                 .thenReturn(
                         List.of(registration1, registration2)
                 );
@@ -713,4 +721,18 @@ class EventRegistrationServiceTest {
         );
     }
 
+
+    @Test
+    void missingDonorPreventsRegistration() {
+        mockAuthenticatedUser();
+        mockValidEventAndSlot();
+        Citizen citizen = new Citizen();
+        citizen.setCitizenId(CITIZEN_ID);
+        when(citizenRepo.findByUser_UserId(USER_ID)).thenReturn(Optional.of(citizen));
+        when(donorRepo.findByCitizen_CitizenId(CITIZEN_ID)).thenReturn(Optional.empty());
+        var exception = assertThrows(ResponseStatusException.class,
+                () -> registrationService.register(new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID)));
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        org.mockito.Mockito.verifyNoInteractions(healthRepo, cooldownService, registrationRepo);
+    }
 }
