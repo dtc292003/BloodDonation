@@ -181,4 +181,26 @@ class PermissionServiceTest {
         assertFalse(service.hasPermission(20, STAFF_CODE));
         verifyNoInteractions(userPermissionRepo);
     }
+    @Test void ordinaryUserHasEmptyDirectPermissionList() {
+        when(userRepo.findByIdWithRole(20)).thenReturn(Optional.of(user(20, RoleName.USER, null)));
+        assertTrue(service.getGrantedPermissions(20, 20).isEmpty());
+        verifyNoInteractions(userPermissionRepo);
+    }
+
+    @Test void medicalHasEmptyDirectPermissionList() {
+        when(userRepo.findByIdWithRole(20)).thenReturn(Optional.of(user(20, RoleName.MEDICAL, unit(1))));
+        assertTrue(service.getGrantedPermissions(20, 20).isEmpty());
+        verifyNoInteractions(userPermissionRepo);
+    }
+
+    @Test void adminCanReadOwnGrantedPermissionsWithoutDelegationPermission() {
+        User actor = user(10, RoleName.ADMIN, null);
+        Permission p = permission(ADMIN_CODE);
+        when(userRepo.findByIdWithRole(10)).thenReturn(Optional.of(actor));
+        when(userPermissionRepo.findByUser_UserIdOrderByPermission_PermissionCodeAsc(10))
+                .thenReturn(List.of(new UserPermission(actor, p)));
+        var result = service.getGrantedPermissions(10, 10);
+        assertEquals(1, result.size());
+        assertEquals(ADMIN_CODE.name(), result.get(0).permissionCode());
+    }
 }

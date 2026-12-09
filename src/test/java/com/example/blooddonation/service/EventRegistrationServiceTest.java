@@ -87,9 +87,6 @@ class EventRegistrationServiceTest {
     private CitizenRepository citizenRepo;
 
     @Mock
-    private HealthProfileRepository healthRepo;
-
-    @Mock
     private UserRepository userRepo;
 
     @Mock
@@ -195,6 +192,8 @@ class EventRegistrationServiceTest {
         DonorProfile donor = new DonorProfile();
         donor.setDonorProfileId(DONOR_ID);
         donor.setCitizen(citizen);
+        donor.setHeight(BigDecimal.valueOf(165));
+        donor.setWeight(BigDecimal.valueOf(55));
 
         when(citizenRepo.findByUser_UserId(USER_ID))
                 .thenReturn(Optional.of(citizen));
@@ -204,18 +203,9 @@ class EventRegistrationServiceTest {
     }
 
     // Giả lập hồ sơ người hiến hợp lệ
-    private void mockValidDonorAndHealth() {
+    private void mockValidDonorAndCooldown() {
 
-        DonorProfile donor = mockDonor();
-
-        HealthProfile health = new HealthProfile();
-        health.setDonorProfile(donor);
-        health.setHeightCm(BigDecimal.valueOf(165));
-        health.setWeightKg(BigDecimal.valueOf(55));
-
-        when(healthRepo.findByDonorProfile_DonorProfileId(
-                DONOR_ID
-        )).thenReturn(Optional.of(health));
+        mockDonor();
 
         var cooldown =
                 new DonationCooldownService.CooldownResult(
@@ -237,7 +227,7 @@ class EventRegistrationServiceTest {
 
         mockAuthenticatedUser();
         mockValidEventAndSlot();
-        mockValidDonorAndHealth();
+        mockValidDonorAndCooldown();
 
         when(registrationRepo
                 .findByEvent_EventIdAndDonorProfile_DonorProfileId(
@@ -280,7 +270,7 @@ class EventRegistrationServiceTest {
 
         var request = new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID);
         assertThrows(IllegalStateException.class, () -> registrationService.register(request));
-        org.mockito.Mockito.verifyNoInteractions(donorRepo, healthRepo, cooldownService, registrationRepo);
+        org.mockito.Mockito.verifyNoInteractions(donorRepo, cooldownService, registrationRepo);
     }
 
     // Test 2: USER đăng ký trùng sự kiện
@@ -289,7 +279,7 @@ class EventRegistrationServiceTest {
 
         mockAuthenticatedUser();
         mockValidEventAndSlot();
-        mockValidDonorAndHealth();
+        mockValidDonorAndCooldown();
 
         EventRegistration existing = new EventRegistration();
         existing.setRegistrationStatus(
@@ -360,7 +350,7 @@ class EventRegistrationServiceTest {
         mockValidEventAndSlot();
 
         // 3. Hồ sơ sức khỏe và Cooldown hợp lệ
-        mockValidDonorAndHealth();
+        mockValidDonorAndCooldown();
 
         // 4. USER chưa đăng ký sự kiện
         when(registrationRepo
@@ -454,17 +444,8 @@ class EventRegistrationServiceTest {
         // 2. Sự kiện và khung giờ hợp lệ
         mockValidEventAndSlot();
 
-        // 3. Giả lập DonorProfile
-        DonorProfile donor = mockDonor();
-
-        // 4. Giả lập HealthProfile hợp lệ
-        HealthProfile health = new HealthProfile();
-        health.setDonorProfile(donor);
-        health.setHeightCm(BigDecimal.valueOf(165));
-        health.setWeightKg(BigDecimal.valueOf(55));
-
-        when(healthRepo.findByDonorProfile_DonorProfileId(DONOR_ID))
-                .thenReturn(Optional.of(health));
+        // 3. Giả lập DonorProfile có đủ chiều cao và cân nặng
+        mockDonor();
 
         // 5. Giả lập chưa đủ Cooldown
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
@@ -728,7 +709,7 @@ class EventRegistrationServiceTest {
         assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
         assertEquals("Sự kiện đã đóng đăng ký", exception.getReason());
         org.mockito.Mockito.verifyNoInteractions(
-                slotRepo, citizenRepo, donorRepo, healthRepo, cooldownService, registrationRepo
+                slotRepo, citizenRepo, donorRepo, cooldownService, registrationRepo
         );
     }
 
@@ -744,7 +725,7 @@ class EventRegistrationServiceTest {
         var exception = assertThrows(ResponseStatusException.class,
                 () -> registrationService.register(new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID)));
         assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
-        org.mockito.Mockito.verifyNoInteractions(healthRepo, cooldownService, registrationRepo);
+        org.mockito.Mockito.verifyNoInteractions(cooldownService, registrationRepo);
     }
 
     @Test
@@ -764,7 +745,7 @@ class EventRegistrationServiceTest {
     void cancelledRegistrationCanBeReusedWithoutQr() {
         mockAuthenticatedUser();
         mockValidEventAndSlot();
-        mockValidDonorAndHealth();
+        mockValidDonorAndCooldown();
         EventRegistration old = createRegistration();
         old.setRegistrationStatus(EventRegistrationStatus.CANCELLED);
         old.setCancelledAt(LocalDateTime.now().minusDays(1));
@@ -831,7 +812,7 @@ class EventRegistrationServiceTest {
                 () -> registrationService.register(new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID)));
         assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
         assertEquals("Đơn vị tổ chức sự kiện không hoạt động", exception.getReason());
-        verifyNoInteractions(slotRepo, citizenRepo, donorRepo, healthRepo, cooldownService, registrationRepo);
+        verifyNoInteractions(slotRepo, citizenRepo, donorRepo, cooldownService, registrationRepo);
     }
 
     @Test
@@ -843,6 +824,17 @@ class EventRegistrationServiceTest {
                 () -> registrationService.register(new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID)));
         assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
         assertEquals("Địa điểm hiến máu không hoạt động", exception.getReason());
-        verifyNoInteractions(citizenRepo, donorRepo, healthRepo, cooldownService, registrationRepo);
+        verifyNoInteractions(citizenRepo, donorRepo, cooldownService, registrationRepo);
+    }
+    @Test
+    void incompleteDonorMeasurementsBlockRegistration() {
+        mockAuthenticatedUser();
+        mockValidEventAndSlot();
+        DonorProfile donor = mockDonor();
+        donor.setWeight(null);
+        var ex = assertThrows(ResponseStatusException.class,
+                () -> registrationService.register(new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID)));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verifyNoInteractions(cooldownService, registrationRepo);
     }
 }

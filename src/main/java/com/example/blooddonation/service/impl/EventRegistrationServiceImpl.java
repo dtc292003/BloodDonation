@@ -46,7 +46,6 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
     private final EventTimeSlotRepository slotRepo;
     private final DonorProfileRepository donorRepo;
     private final CitizenRepository citizenRepo;
-    private final HealthProfileRepository healthRepo;
     private final UserRepository userRepo;
     private final DonationCooldownService cooldownService;
     private final EntityManager entityManager;
@@ -90,15 +89,12 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
         DonorProfile donor = donorRepo.findByCitizen_CitizenId(citizen.getCitizenId())
                 .orElseThrow(() -> error(HttpStatus.CONFLICT, "Vui lòng tạo hồ sơ người hiến trước khi đăng ký"));
 
-        // 6. Hồ sơ sức khỏe
-        HealthProfile health = healthRepo.findByDonorProfile_DonorProfileId(donor.getDonorProfileId())
-                .orElseThrow(() -> error(HttpStatus.CONFLICT, "Vui lòng hoàn thành hồ sơ sức khỏe"));
-
-        if (health.getHeightCm() == null
-                || health.getWeightKg() == null
-                || health.getHeightCm().signum() <= 0
-                || health.getWeightKg().signum() <= 0) {
-            throw error(HttpStatus.CONFLICT, "Hồ sơ sức khỏe chưa đầy đủ");
+        // 6. Kiểm tra thông tin sức khỏe trong DonorProfile
+        if (donor.getHeight() == null
+                || donor.getWeight() == null
+                || donor.getHeight().signum() <= 0
+                || donor.getWeight().signum() <= 0) {
+            throw error(HttpStatus.CONFLICT, "Hồ sơ người hiến chưa đầy đủ");
         }
 
         // 7. Kiểm tra tuổi tại ngày dự kiến hiến

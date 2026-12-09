@@ -28,7 +28,6 @@ class RegistrationReviewServiceTest {
     @Mock EventTimeSlotRepository slotRepo;
     @Mock DonorProfileRepository donorRepo;
     @Mock CitizenRepository citizenRepo;
-    @Mock HealthProfileRepository healthRepo;
     @Mock UserRepository userRepo;
     @Mock DonationCooldownService cooldownService;
     @Mock EntityManager entityManager;

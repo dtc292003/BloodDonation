@@ -1,38 +1,14 @@
 package com.example.blooddonation.dto;
 
 import jakarta.validation.constraints.*;
-import java.math.BigDecimal;
 
 public record NewMedicalUnitRequest(
-
-        @NotBlank
-        @Size(max = 150)
-        String unitName,
-
-        @NotBlank
-        @Size(max = 30)
-        String unitType,
-
-        @NotBlank
-        @Size(max = 255)
-        String address,
-
-        String province,
-        String district,
-        String ward,
-
-        @DecimalMin("-90.0")
-        @DecimalMax("90.0")
-        BigDecimal latitude,
-
-        @DecimalMin("-180.0")
-        @DecimalMax("180.0")
-        BigDecimal longitude,
-
-        @Size(max = 20)
-        String phoneNumber,
-
-        @NotBlank
-        String verificationInfo
-
+        @NotBlank @Size(max = 200) String medicalUnitName,
+        @NotBlank @Size(max = 50) String medicalUnitType,
+        @NotBlank @Size(max = 80) String licenseNumber,
+        @NotBlank @Size(max = 150) String representativeName,
+        @Size(max = 20) String representativePhone,
+        @NotBlank @Size(max = 20) String unitPhone,
+        @NotBlank @Size(max = 255) String unitAddress,
+        String description
 ) {}

@@ -10,6 +10,7 @@ public record MedicalRegisterRequest(
 
         @NotBlank
         @Email
+        @Size(max = 255)
         String email,
 
         @NotBlank
@@ -20,4 +21,7 @@ public record MedicalRegisterRequest(
         @Valid
         NewMedicalUnitRequest newMedicalUnit
 
-) {}
+) {
+        @Override
+        public String toString() { return "MedicalRegisterRequest[redacted]"; }
+}

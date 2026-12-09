@@ -76,15 +76,15 @@ public class User {
     @Column(name = "temporary_password_expires_at")
     private LocalDateTime temporaryPasswordExpiresAt;
 
-
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "role_id", nullable = false)
     private Role role;
 
-
-    // MedicalAccount: phía nghịch đảo, không tạo FK trong users.
     @OneToOne(mappedBy = "user", fetch = FetchType.LAZY)
     private MedicalUnit medicalUnit;
+
+    @OneToOne(mappedBy = "user",fetch = FetchType.LAZY)
+    private Employee employee;
 
 
     @PrePersist

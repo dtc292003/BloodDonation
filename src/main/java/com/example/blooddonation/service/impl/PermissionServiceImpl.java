@@ -49,7 +49,8 @@ public class PermissionServiceImpl implements PermissionService {
 
         if (self) {
             if (role(actor) != RoleName.ADMIN && role(actor) != RoleName.STAFF) {
-                throw denied();
+                // USER/MEDICAL chỉ có quyền mặc định theo Role.
+                return List.of();
             }
         } else {
             requireManager(actor, target);

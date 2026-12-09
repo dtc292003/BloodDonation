@@ -1,32 +1,26 @@
-
 package com.example.blooddonation.dto;
 
-import com.example.blooddonation.enums.ABOGroup;
 import com.example.blooddonation.enums.BloodTypeSource;
-import com.example.blooddonation.enums.DonorAvailabilityStatus;
-import com.example.blooddonation.enums.RhFactor;
-
+import com.example.blooddonation.enums.DonationType;
+import com.example.blooddonation.enums.DonorStatus;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 public record DonorProfileResponse(
-
-        Integer donorProfileId,
+        Integer donorId,
         Integer userId,
-
-        ABOGroup aboGroup,
-        RhFactor rhFactor,
-
+        String bloodTypeName,
         BloodTypeSource bloodTypeSource,
         LocalDateTime bloodTypeUpdatedAt,
-
-        DonorAvailabilityStatus availabilityStatus,
-
-        BigDecimal latitude,
-        BigDecimal longitude,
-        LocalDateTime locationUpdatedAt,
-
+        BigDecimal height,
+        BigDecimal weight,
+        DonorStatus donorStatus,
+        boolean isAvailableForMatching,
+        LocalDate selfReportedLastDonationDate,
+        DonationType selfReportedDonationType,
+        LocalDate lastDonationDate,
+        LocalDate nextEligibleDate,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
-
 ) {}

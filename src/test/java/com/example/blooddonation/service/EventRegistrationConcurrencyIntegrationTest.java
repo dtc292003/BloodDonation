@@ -71,9 +71,8 @@ class EventRegistrationConcurrencyIntegrationTest {
                 SELECT COUNT(DISTINCT d.donor_profile_id)
                 FROM users u JOIN citizen c ON c.user_id = u.user_id
                 JOIN donor_profile d ON d.citizen_id = c.citizen_id
-                JOIN health_profile h ON h.donor_profile_id = d.donor_profile_id
                 WHERE u.user_id IN (?, ?) AND u.user_status = 'ACTIVE'
-                  AND u.email_verified = 1 AND h.height_cm > 0 AND h.weight_kg > 0
+                  AND u.email_verified = 1 AND d.height > 0 AND d.weight > 0
                 """, donorA, donorB), "Cần hai USER có hồ sơ người hiến và sức khỏe hợp lệ");
     }
 

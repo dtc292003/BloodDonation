@@ -19,35 +19,26 @@ public class MedicalUnitController {
 
     private final MedicalUnitService medicalUnitService;
 
-    //Get list Peding
+    // Danh sách đơn vị chờ xét duyệt
     @GetMapping("/pending")
-    public ResponseEntity<List<MedicalUnitResponse>> getPending(){
+    public ResponseEntity<List<MedicalUnitResponse>> getPending() {
         return ResponseEntity.ok(medicalUnitService.getPendingUnits());
     }
 
-    //Get detail MedicalUnit
-
+    // Chi tiết đơn vị y tế
     @GetMapping("/{id}")
-    public ResponseEntity<MedicalUnitResponse> getById(@PathVariable Integer id){
+    public ResponseEntity<MedicalUnitResponse> getById(@PathVariable Integer id) {
         return ResponseEntity.ok(medicalUnitService.getById(id));
     }
 
-    //Approve or reject a medical unit registration
-
+    // Xử lý xét duyệt và trạng thái hoạt động
     @PatchMapping("/{id}/approval")
     public ResponseEntity<MedicalUnitResponse> reviewUnit(
             @PathVariable Integer id,
             @Valid @RequestBody MedicalUnitApprovalRequest request,
-            @AuthenticationPrincipal Jwt jwt){
+            @AuthenticationPrincipal Jwt jwt) {
 
         Integer adminId = Integer.valueOf(jwt.getSubject());
-
-        return ResponseEntity.ok(
-                medicalUnitService.reviewUnit(
-                        id,
-                        adminId,
-                        request
-                )
-        );
+        return ResponseEntity.ok(medicalUnitService.reviewUnit(id, adminId, request));
     }
 }

@@ -1,5 +1,8 @@
 package com.example.blooddonation.security;
 
+import com.example.blooddonation.entity.Employee;
+import com.example.blooddonation.enums.EmploymentStatus;
+import com.example.blooddonation.enums.MedicalUnitStatus;
 import com.example.blooddonation.entity.MedicalUnit;
 import com.example.blooddonation.entity.Role;
 import com.example.blooddonation.entity.User;
@@ -38,6 +41,18 @@ class ActiveUserJwtValidatorTest {
         user.setUserStatus(UserStatus.ACTIVE);
         user.setMustChangePassword(false);
         user.setTokenVersion(2);
+        if (roleName == RoleName.ADMIN || roleName == RoleName.STAFF) {
+            Employee employee = new Employee();
+            employee.setUser(user);
+            employee.setEmploymentStatus(EmploymentStatus.ACTIVE);
+            if (roleName == RoleName.STAFF) {
+                MedicalUnit unit = new MedicalUnit();
+                unit.setApprovalStatus(ApprovalStatus.APPROVED);
+                unit.setMedicalUnitStatus(MedicalUnitStatus.ACTIVE);
+                employee.setMedicalUnit(unit);
+            }
+            user.setEmployee(employee);
+        }
         return user;
     }
 
@@ -71,22 +86,24 @@ class ActiveUserJwtValidatorTest {
     }
 
     @Test
-    void acceptsActiveAdminAtAuthenticationLayerOnly() {
+    void acceptsActiveAdminWithEmployee() {
         stubUser(activeUser(RoleName.ADMIN));
         assertFalse(validator.validate(validToken(RoleName.ADMIN)).hasErrors());
     }
 
     @Test
-    void acceptsActiveStaffAtAuthenticationLayerOnly() {
+    void acceptsActiveStaffWithOperationalUnit() {
         stubUser(activeUser(RoleName.STAFF));
         assertFalse(validator.validate(validToken(RoleName.STAFF)).hasErrors());
     }
 
     @Test
-    void acceptsApprovedMedicalDuringTransition() {
+    void acceptsApprovedActiveMedical() {
         User user = activeUser(RoleName.MEDICAL);
         MedicalUnit unit = new MedicalUnit();
         unit.setApprovalStatus(ApprovalStatus.APPROVED);
+        unit.setMedicalUnitStatus(MedicalUnitStatus.ACTIVE);
+        unit.setUser(user);
         user.setMedicalUnit(unit);
         stubUser(user);
         assertFalse(validator.validate(validToken(RoleName.MEDICAL)).hasErrors());
@@ -206,5 +223,50 @@ class ActiveUserJwtValidatorTest {
                     token(subject, "USER", 2, "access", true)).hasErrors());
         }
         verifyNoInteractions(userRepo);
+    }
+
+    @Test
+    void rejectsAdminWithoutEmployee() {
+        User user = activeUser(RoleName.ADMIN);
+        user.setEmployee(null);
+        stubUser(user);
+        assertTrue(validator.validate(validToken(RoleName.ADMIN)).hasErrors());
+    }
+
+    @Test
+    void rejectsStaffWithoutEmployee() {
+        User user = activeUser(RoleName.STAFF);
+        user.setEmployee(null);
+        stubUser(user);
+        assertTrue(validator.validate(validToken(RoleName.STAFF)).hasErrors());
+    }
+
+    @Test
+    void rejectsStaffFromSuspendedUnit() {
+        User user = activeUser(RoleName.STAFF);
+        user.getEmployee().getMedicalUnit()
+                .setMedicalUnitStatus(MedicalUnitStatus.SUSPENDED);
+        stubUser(user);
+        assertTrue(validator.validate(validToken(RoleName.STAFF)).hasErrors());
+    }
+
+    @Test
+    void rejectsSuspendedEmployee() {
+        User user = activeUser(RoleName.ADMIN);
+        user.getEmployee().setEmploymentStatus(EmploymentStatus.SUSPENDED);
+        stubUser(user);
+        assertTrue(validator.validate(validToken(RoleName.ADMIN)).hasErrors());
+    }
+
+    @Test
+    void rejectsSuspendedMedicalUnit() {
+        User user = activeUser(RoleName.MEDICAL);
+        MedicalUnit unit = new MedicalUnit();
+        unit.setApprovalStatus(ApprovalStatus.APPROVED);
+        unit.setMedicalUnitStatus(MedicalUnitStatus.SUSPENDED);
+        unit.setUser(user);
+        user.setMedicalUnit(unit);
+        stubUser(user);
+        assertTrue(validator.validate(validToken(RoleName.MEDICAL)).hasErrors());
     }
 }

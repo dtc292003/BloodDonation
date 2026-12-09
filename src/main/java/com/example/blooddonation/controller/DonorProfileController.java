@@ -6,6 +6,9 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -14,44 +17,32 @@ import org.springframework.web.bind.annotation.*;
 public class DonorProfileController {
     private final DonorProfileService donorProfileService;
 
-    // Create DonorProfile
     @PostMapping
-    public ResponseEntity<DonorProfileResponse> createDonorProfile(@Valid @RequestBody CreateDonorProfileRequest request){
-        DonorProfileResponse response = donorProfileService.createDonorProfile(request);
-
-        return ResponseEntity
-                .status(HttpStatus.CREATED)
-                .body(response);
+    public ResponseEntity<DonorProfileResponse> createDonorProfile(
+            @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody CreateDonorProfileRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(donorProfileService.createDonorProfile(actorId(jwt), request));
     }
 
-    //View MyProfile
     @GetMapping("/me")
-    public ResponseEntity<DonorProfileResponse> getMyDonorProfile(){
-        return ResponseEntity.ok(donorProfileService.getMyDonorProfile());
+    public DonorProfileResponse getMyDonorProfile(@AuthenticationPrincipal Jwt jwt) {
+        return donorProfileService.getMyDonorProfile(actorId(jwt));
     }
 
-    //Update DonorProfile
     @PatchMapping("/me")
-    public ResponseEntity<DonorProfileResponse> updateDonorProfile(
-            @Valid @RequestBody UpdateDonorProfileRequest request
-    ) {
-        return ResponseEntity.ok(
-                donorProfileService.updateDonorProfile(request)
-        );
+    public DonorProfileResponse updateDonorProfile(
+            @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody UpdateDonorProfileRequest request) {
+        return donorProfileService.updateDonorProfile(actorId(jwt), request);
     }
 
-    //View MyHealthProfile
-    @GetMapping("/me/health")
-    public ResponseEntity<HealthProfileResponse> getMyHealthProfile(){
-        return ResponseEntity.ok(donorProfileService.getMyHealthProfile());
-    }
-    //Update HealthProfile
-    @PatchMapping("/me/health")
-    public ResponseEntity<HealthProfileResponse> updateHealthProfile(
-            @Valid @RequestBody UpdateHealthProfileRequest request
-    ) {
-        return ResponseEntity.ok(
-                donorProfileService.updateHealthProfile(request)
-        );
+    private Integer actorId(Jwt jwt) {
+        try {
+            String sub = jwt == null ? null : jwt.getSubject();
+            int id = Integer.parseInt(sub);
+            if (id <= 0 || !Integer.toString(id).equals(sub)) throw new NumberFormatException();
+            return id;
+        } catch (NumberFormatException ex) {
+            throw new AccessDeniedException("Token không hợp lệ");
+        }
     }
 }

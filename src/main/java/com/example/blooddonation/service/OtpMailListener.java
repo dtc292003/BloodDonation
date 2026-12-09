@@ -18,6 +18,7 @@ public class OtpMailListener {
 
     private final EmailService emailService;
 
+    // 1. Gửi OTP xác minh email khi đăng ký
     @TransactionalEventListener(
             phase = TransactionPhase.AFTER_COMMIT
     )
@@ -29,8 +30,36 @@ public class OtpMailListener {
                     event.otp()
             );
 
+            log.info("Đã gửi OTP xác minh email");
+
         } catch (MailException ex) {
-            log.error("Không thể gửi email OTP", ex);
+            log.error("Không thể gửi OTP xác minh email", ex);
+        }
+    }
+
+    // 2. Gửi OTP đặt lại mật khẩu
+    @TransactionalEventListener(
+            phase = TransactionPhase.AFTER_COMMIT
+    )
+    public void sendPasswordResetOtp(
+            PasswordResetMailEvent event
+    ) {
+
+        log.info("Đã nhận sự kiện gửi OTP đặt lại mật khẩu");
+
+        try {
+            emailService.sendPasswordResetEmail(
+                    event.toEmail(),
+                    event.otp()
+            );
+
+            log.info("Đã gửi OTP đặt lại mật khẩu thành công");
+
+        } catch (MailException ex) {
+            log.error(
+                    "Không thể gửi OTP đặt lại mật khẩu",
+                    ex
+            );
         }
     }
 }

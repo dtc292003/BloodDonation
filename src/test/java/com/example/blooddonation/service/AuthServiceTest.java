@@ -8,6 +8,9 @@ import java.time.LocalDateTime;
 
 import com.example.blooddonation.enums.ApprovalStatus;
 
+import com.example.blooddonation.entity.Employee;
+import com.example.blooddonation.enums.EmploymentStatus;
+import com.example.blooddonation.enums.MedicalUnitStatus;
 import com.example.blooddonation.entity.MedicalUnit;
 
 import com.example.blooddonation.enums.Gender;
@@ -243,7 +246,6 @@ class AuthServiceTest {
                 UserStatus.PENDING_APPROVAL, true
         );
         user.getRole().setRoleName(RoleName.MEDICAL);
-        user.getRole().setRoleName(RoleName.MEDICAL);
 
         LoginRequest request = new LoginRequest(
                 "test@gmail.com", "Test@123456"
@@ -373,6 +375,15 @@ class AuthServiceTest {
         user.getRole().setRoleName(RoleName.STAFF);
         user.setMustChangePassword(true);
         user.setTemporaryPasswordExpiresAt(LocalDateTime.now().plusHours(1));
+        MedicalUnit unit = new MedicalUnit();
+        unit.setApprovalStatus(ApprovalStatus.APPROVED);
+        unit.setMedicalUnitStatus(MedicalUnitStatus.ACTIVE);
+
+        Employee employee = new Employee();
+        employee.setUser(user);
+        employee.setEmploymentStatus(EmploymentStatus.ACTIVE);
+        employee.setMedicalUnit(unit);
+        user.setEmployee(employee);
         return user;
     }
 

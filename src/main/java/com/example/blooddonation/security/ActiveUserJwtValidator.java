@@ -1,7 +1,6 @@
 package com.example.blooddonation.security;
 
 import com.example.blooddonation.entity.User;
-import com.example.blooddonation.enums.ApprovalStatus;
 import com.example.blooddonation.enums.RoleName;
 import com.example.blooddonation.enums.UserStatus;
 import com.example.blooddonation.repository.UserRepository;
@@ -102,15 +101,9 @@ public class ActiveUserJwtValidator
             return invalid();
         }
 
-        // 9. Kiểm tra đơn vị y tế
-        if (currentRole == RoleName.MEDICAL) {
-
-            if (user.getMedicalUnit() == null ||
-                    user.getMedicalUnit().getApprovalStatus()
-                            != ApprovalStatus.APPROVED) {
-
-                return invalid();
-            }
+        // 9. Kiểm tra trạng thái đơn vị và nhân sự; JWT không chứa Permission.
+        if (!AccountOperationalPolicy.allows(user)) {
+            return invalid();
         }
 
         // 10. JWT hợp lệ

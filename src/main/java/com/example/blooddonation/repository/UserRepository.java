@@ -20,6 +20,8 @@ public interface UserRepository extends JpaRepository<User, Integer> {
     SELECT u FROM User u
     JOIN FETCH u.role
     LEFT JOIN FETCH u.medicalUnit
+    LEFT JOIN FETCH u.employee e
+    LEFT JOIN FETCH e.medicalUnit
     WHERE u.userId = :userId
 """)
     Optional<User> findByIdWithRole(
@@ -34,7 +36,6 @@ public interface UserRepository extends JpaRepository<User, Integer> {
     @Query("SELECT u FROM User u WHERE u.userId = :id")
     Optional<User> findByIdForUpdate(@Param("id") Integer id);
 
-    // Chỉ tìm tài khoản MEDICAL sở hữu đơn vị, không tìm STAFF.
     List<User> findByMedicalUnit_MedicalUnitId(
             Integer medicalUnitId
     );

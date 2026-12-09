@@ -188,6 +188,27 @@ class Module04HttpIntegrationTest {
         assertEquals(1L, remaining(f));
     }
 
+    @Test
+    void eventRejectionRequiresReasonAndStoresReviewer() {
+        Fixture f = createFixture();
+        String path = ADMIN + "/" + f.eventId() + "/reject";
+        assertStatus(403, HttpMethod.PATCH, path, medical,
+                new RejectDonationEventRequest("Thiếu điều kiện tổ chức"));
+        assertStatus(400, HttpMethod.PATCH, path, admin, null);
+        assertStatus(400, HttpMethod.PATCH, path, admin, new RejectDonationEventRequest(" "));
+        var rejected = call(HttpMethod.PATCH, path, admin,
+                new RejectDonationEventRequest("Thiếu điều kiện tổ chức"),
+                DonationEventResponse.class, 200);
+        assertEquals(EventApprovalStatus.REJECTED, rejected.approvalStatus());
+        assertEquals(EventStatus.DRAFT, rejected.eventStatus());
+        assertEquals("Thiếu điều kiện tổ chức", rejected.reviewReason());
+        assertEquals(adminEmployee, rejected.reviewedByEmployeeId().intValue());
+        assertNotNull(rejected.reviewedAt());
+        assertStatus(404, HttpMethod.GET, EVENTS + "/available/" + f.eventId(), donorA, null);
+        assertStatus(409, HttpMethod.PATCH, path, admin,
+                new RejectDonationEventRequest("Không được từ chối lần nữa"));
+    }
+
     private Fixture createFixture() {
         String name = "IT-http04-" + UUID.randomUUID();
         LocalDateTime start = LocalDate.now(VN).plusDays(120).atTime(8, 0);
