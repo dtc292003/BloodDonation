@@ -1,6 +1,9 @@
 package com.example.blooddonation.entity;
 
-import com.example.blooddonation.enums.*;
+import com.example.blooddonation.enums.BloodRequestStatus;
+import com.example.blooddonation.enums.DonationType;
+import com.example.blooddonation.enums.PriorityLevel;
+import com.example.blooddonation.enums.RequestCreatorType;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -8,8 +11,8 @@ import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 @Getter
 @Setter
@@ -19,7 +22,8 @@ import java.time.LocalDateTime;
         name = "blood_request",
         indexes = {
                 @Index(name = "idx_blood_request_citizen_id", columnList = "citizen_id"),
-                @Index(name = "idx_blood_request_medical_unit_id", columnList = "medical_unit_id")
+                @Index(name = "idx_blood_request_medical_unit_id", columnList = "medical_unit_id"),
+                @Index(name = "idx_blood_request_creator_employee", columnList = "creator_employee_id")
         }
 )
 public class BloodRequest {
@@ -29,98 +33,87 @@ public class BloodRequest {
     @Column(name = "request_id")
     private Integer requestId;
 
-    // ===== Nhóm máu cần =====
+    @Column(name = "requested_blood_type", nullable = false, length = 10)
+    private String requestedBloodType;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
-    @Column(name = "abo_group", nullable = false, length = 2)
-    private ABOGroup aboGroup;
+    @Column(name = "donation_type", nullable = false, length = 30)
+    private DonationType donationType;
 
-    @Enumerated(EnumType.STRING)
-    @JdbcTypeCode(SqlTypes.VARCHAR)
-    @Column(name = "rh_factor", nullable = false, length = 20)
-    private RhFactor rhFactor;
-
-    @Column(name = "required_donors", nullable = false)
-    private Integer requiredDonors;
-
-    // ===== Cơ sở / vị trí =====
-
-    @Column(name = "facility_name", nullable = false, length = 150)
-    private String facilityName;
-
-    @Column(name = "facility_address", nullable = false, length = 255)
-    private String facilityAddress;
-
-    @Column(name = "latitude", precision = 10, scale = 7)
-    private BigDecimal latitude;
-
-    @Column(name = "longitude", precision = 10, scale = 7)
-    private BigDecimal longitude;
-
-    // ===== Nội dung / trạng thái =====
+    @Column(name = "reason", nullable = false, columnDefinition = "TEXT")
+    private String reason;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "priority_level", nullable = false, length = 20)
     private PriorityLevel priorityLevel;
 
-    @Column(name = "description", columnDefinition = "TEXT")
-    private String description;
+    @Column(name = "needed_time", nullable = false)
+    private LocalDateTime neededTime;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
-    @Column(name = "request_status", nullable = false, length = 25)
+    @Column(name = "request_status", nullable = false, length = 30)
     private BloodRequestStatus requestStatus = BloodRequestStatus.OPEN;
 
+    @Column(name = "contact_name", nullable = false, length = 150)
+    private String contactName;
+
+    @Column(name = "contact_phone", nullable = false, length = 20)
+    private String contactPhone;
+
+    @Column(name = "required_donors", nullable = false)
+    private Integer requiredDonors;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
-    @Column(name = "publish_status", nullable = false, length = 20)
-    private PublishStatus publishStatus = PublishStatus.DRAFT;
-
-    // ===== Thời gian =====
-
-    @Column(name = "created_at", nullable = false)
-    private LocalDateTime createdAt;
-
-    @Column(name = "expires_at")
-    private LocalDateTime expiresAt;
-
-    @Column(name = "updated_at", nullable = false)
-    private LocalDateTime updatedAt;
-
-    // ===== Relationships =====
+    @Column(name = "request_creator_type", nullable = false, length = 20, updatable = false)
+    private RequestCreatorType requestCreatorType;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(
             name = "citizen_id",
             nullable = false,
+            updatable = false,
             foreignKey = @ForeignKey(name = "fk_blood_request_citizen")
     )
     private Citizen citizen;
 
-    @ManyToOne(fetch = FetchType.LAZY)
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(
             name = "medical_unit_id",
+            nullable = false,
+            updatable = false,
             foreignKey = @ForeignKey(name = "fk_blood_request_medical_unit")
     )
     private MedicalUnit medicalUnit;
 
-    // ===== Lifecycle callbacks =====
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(
+            name = "creator_employee_id",
+            updatable = false,
+            foreignKey = @ForeignKey(name = "fk_blood_request_creator_employee")
+    )
+    private Employee creatorEmployee;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private LocalDateTime createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private LocalDateTime updatedAt;
 
     @PrePersist
-    protected void onCreate() {
-        LocalDateTime now = LocalDateTime.now();
+    void onCreate() {
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
         if (createdAt == null) {
             createdAt = now;
         }
-        if (updatedAt == null) {
-            updatedAt = now;
-        }
+        updatedAt = now;
     }
 
     @PreUpdate
-    protected void onUpdate() {
-        updatedAt = LocalDateTime.now();
+    void onUpdate() {
+        updatedAt = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
     }
 }

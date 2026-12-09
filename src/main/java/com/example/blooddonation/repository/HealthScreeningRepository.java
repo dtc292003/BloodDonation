@@ -14,14 +14,23 @@ import java.util.Optional;
 @Repository
 public interface HealthScreeningRepository extends JpaRepository<HealthScreening, Integer> {
 
+    // Tìm hồ sơ sàng lọc theo đăng ký sự kiện (nhánh registration).
     Optional<HealthScreening> findByRegistration_RegistrationId(Integer registrationId);
 
+    // Tìm hồ sơ sàng lọc theo match (nhánh match, Module 06).
     Optional<HealthScreening> findByMatch_MatchId(Integer matchId);
 
+    // Kiểm tra một đăng ký đã có hồ sơ sàng lọc chưa, để chặn sàng lọc trùng.
     boolean existsByRegistration_RegistrationId(Integer registrationId);
 
+    // Kiểm tra một match đã có hồ sơ sàng lọc chưa, để chặn sàng lọc trùng.
     boolean existsByMatch_MatchId(Integer matchId);
 
+    // Lấy mọi hồ sơ sàng lọc của một người hiến, dùng cho tính khoảng nghỉ (Cooldown).
+    // Registration và Match đều liên kết tới DonorProfile; dùng LEFT JOIN cả hai nhánh
+    // để không làm mất nguồn nào (mỗi hồ sơ chỉ thuộc một trong hai nguồn).
+    // - Nhánh registration: đi qua DonorProfile -> Citizen -> User và kiểm tra thêm userId.
+    // - Nhánh match: khớp trực tiếp theo donorProfileId.
     @Query("""
             select h
             from HealthScreening h
@@ -39,6 +48,8 @@ public interface HealthScreeningRepository extends JpaRepository<HealthScreening
             @Param("donorId") Integer donorId
     );
 
+    // Hàng đợi sàng lọc nhánh đăng ký: các đăng ký có trạng thái cho trước (ví dụ CHECKED_IN)
+    // thuộc sự kiện của cơ sở y tế, người check-in gần nhất lên đầu.
     @Query("""
             select r
             from EventRegistration r
@@ -52,12 +63,20 @@ public interface HealthScreeningRepository extends JpaRepository<HealthScreening
             @Param("status") EventRegistrationStatus status
     );
 
+    // Lấy mọi hồ sơ sàng lọc thuộc một cơ sở y tế, mới nhất lên đầu. Gồm cả hai nguồn:
+    // - Nhánh registration: cơ sở tổ chức sự kiện (registration -> event -> medicalUnit).
+    // - Nhánh match: cơ sở của yêu cầu máu (match -> request -> medicalUnit).
+    // Dùng LEFT JOIN và điều kiện OR để một hồ sơ thuộc nhánh nào cũng không bị loại.
     @Query("""
             select h
             from HealthScreening h
-            join h.registration r
-            join r.event e
-            where e.medicalUnit.medicalUnitId = :unitId
+            left join h.registration r
+            left join r.event e
+            left join e.medicalUnit eu
+            left join h.match m
+            left join m.request b
+            left join b.medicalUnit bu
+            where eu.medicalUnitId = :unitId or bu.medicalUnitId = :unitId
             order by h.screeningDate desc
             """)
     List<HealthScreening> findForUnit(@Param("unitId") Integer unitId);
