@@ -1,22 +1,32 @@
 package com.example.blooddonation.entity;
 
+import com.example.blooddonation.enums.DonationStatus;
+import com.example.blooddonation.enums.DonationType;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
-import java.time.LocalDateTime;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
-import com.example.blooddonation.enums.DonationStatus;
-import com.example.blooddonation.enums.DonationType;
+
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 @Getter
 @Setter
 @NoArgsConstructor
 @Entity
-@Table(name = "donation_record",
-       uniqueConstraints = {@UniqueConstraint(name = "uk_donation_record_registration", columnNames = {"registration_id"}), @UniqueConstraint(name = "uk_donation_record_invitation", columnNames = {"invitation_id"})},
-       indexes = {@Index(name = "idx_donation_record_donor_profile_id", columnList = "donor_profile_id"), @Index(name = "idx_donation_record_medical_unit_id", columnList = "medical_unit_id"), @Index(name = "idx_donation_record_confirmed_by_user_id", columnList = "confirmed_by_user_id")})
+@Table(
+        name = "donation_record",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_donation_record_screening",
+                columnNames = "screening_id"
+        ),
+        indexes = @Index(
+                name = "idx_donation_record_employee",
+                columnList = "employee_id"
+        )
+)
 public class DonationRecord {
 
     @Id
@@ -24,33 +34,27 @@ public class DonationRecord {
     @Column(name = "donation_id")
     private Integer donationId;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "donor_profile_id", nullable = false, unique = false,
-                foreignKey = @ForeignKey(name = "fk_donation_record_donor_profile"))
-    private DonorProfile donorProfile;
+    @OneToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "screening_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_donation_record_screening")
+    )
+    private HealthScreening screening;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "medical_unit_id", nullable = false, unique = false,
-                foreignKey = @ForeignKey(name = "fk_donation_record_medical_unit"))
-    private MedicalUnit medicalUnit;
+    @JoinColumn(
+            name = "employee_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_donation_record_employee")
+    )
+    private Employee employee;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "confirmed_by_user_id", nullable = false, unique = false,
-                foreignKey = @ForeignKey(name = "fk_donation_record_confirmed_by_user"))
-    private User confirmedByUser;
-
-    @OneToOne(fetch = FetchType.LAZY, optional = true)
-    @JoinColumn(name = "registration_id", nullable = true, unique = true,
-                foreignKey = @ForeignKey(name = "fk_donation_record_registration"))
-    private EventRegistration registration;
-
-    @OneToOne(fetch = FetchType.LAZY, optional = true)
-    @JoinColumn(name = "invitation_id", nullable = true, unique = true,
-                foreignKey = @ForeignKey(name = "fk_donation_record_invitation"))
-    private DonorInvitation invitation;
-
-    @Column(name = "donation_date", nullable = false)
+    @Column(name = "donation_date", nullable = false, updatable = false)
     private LocalDateTime donationDate;
+
+    @Column(name = "finished_at")
+    private LocalDateTime finishedAt;
 
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
@@ -63,12 +67,34 @@ public class DonationRecord {
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "donation_status", nullable = false, length = 25)
-    private DonationStatus donationStatus = DonationStatus.PENDING_CONFIRMATION;
+    private DonationStatus donationStatus = DonationStatus.IN_PROGRESS;
+
+    @Column(name = "health_status", length = 30)
+    private String healthStatus;
+
+    @Column(name = "abort_reason", columnDefinition = "TEXT")
+    private String abortReason;
 
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
 
-    @Column(name = "confirmed_at")
-    private LocalDateTime confirmedAt;
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private LocalDateTime createdAt;
 
+    @Column(name = "updated_at", nullable = false)
+    private LocalDateTime updatedAt;
+
+    @PrePersist
+    void onCreate() {
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        if (createdAt == null) {
+            createdAt = now;
+        }
+        updatedAt = now;
+    }
+
+    @PreUpdate
+    void onUpdate() {
+        updatedAt = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+    }
 }
