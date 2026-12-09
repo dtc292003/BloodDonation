@@ -1,5 +1,7 @@
 package com.example.blooddonation.service.impl;
 
+import com.example.blooddonation.service.NotificationWriter;
+
 import com.example.blooddonation.dto.MedicalWorkflowDtos.*;
 import com.example.blooddonation.entity.*;
 import com.example.blooddonation.enums.*;
@@ -46,6 +48,7 @@ public class MedicalWorkflowServiceImpl implements MedicalWorkflowService {
     private static final Logger LOG = LoggerFactory.getLogger(MedicalWorkflowServiceImpl.class);
 
     private final UserRepository userRepo;
+    private final NotificationWriter notifications;
     private final PermissionService permissionService;
     private final DonationEventRepository eventRepo;
     private final EventRegistrationRepository registrationRepo;
@@ -263,6 +266,7 @@ public class MedicalWorkflowServiceImpl implements MedicalWorkflowService {
         m.setMatchStatus(status);
         m.setClosedAt(at);
         m.setCloseReason(reason);
+        notifications.matchChanged(m);
     }
 
     // Sau khi một match hoàn tất: nếu số người đã hiến xong đạt số cần thì đánh dấu yêu cầu FULFILLED
@@ -274,11 +278,13 @@ public class MedicalWorkflowServiceImpl implements MedicalWorkflowService {
                 r.getRequestId(), List.of(MatchStatus.COMPLETED));
         if (completed >= r.getRequiredDonors()) {
             r.setRequestStatus(BloodRequestStatus.FULFILLED);
+            notifications.requestChanged(r);
             for (Match other : matchRepo.findByRequest_RequestIdOrderByMatchDateDesc(r.getRequestId())) {
                 if (other.getMatchStatus() == MatchStatus.PENDING) {
                     other.setMatchStatus(MatchStatus.CANCELLED);
                     other.setClosedAt(at);
                     other.setCloseReason("Request fulfilled");
+                    notifications.matchChanged(other);
                 }
             }
         }
@@ -438,6 +444,7 @@ public class MedicalWorkflowServiceImpl implements MedicalWorkflowService {
 
         cooldownService.refreshOfficialStatus(d); // Đọc record COMPLETED vừa flush, cùng transaction.
         em.flush();
+        notifications.donationFinished(saved);
         return donationView(saved);
     }
 
@@ -540,6 +547,7 @@ public class MedicalWorkflowServiceImpl implements MedicalWorkflowService {
 
         // Không tự chẩn đoán bệnh, không tự kết luận loại trừ vĩnh viễn từ xét nghiệm.
         em.flush();
+        notifications.bloodTestPublished(saved);
         auditAfterCommit("publish", actor.getEmployeeId(), saved.getTestId());
         return testView(saved);
     }

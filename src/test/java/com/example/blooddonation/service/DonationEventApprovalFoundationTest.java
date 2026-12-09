@@ -30,6 +30,7 @@ class DonationEventApprovalFoundationTest {
     @Mock DonationLocationRepository locationRepo;
     @Mock UserRepository userRepo;
     @Mock PermissionService permissionService;
+    @Mock NotificationWriter notifications;
     @InjectMocks DonationEventApprovalServiceImpl service;
     private static final int ADMIN_UID = 13, ADMIN_EMP = 1, EVENT = 20;
 

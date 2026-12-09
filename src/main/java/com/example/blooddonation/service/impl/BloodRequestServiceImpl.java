@@ -1,5 +1,7 @@
 package com.example.blooddonation.service.impl;
 
+import com.example.blooddonation.service.NotificationWriter;
+
 import com.example.blooddonation.dto.BloodRequestDtos.*;
 import com.example.blooddonation.entity.*;
 import com.example.blooddonation.enums.*;
@@ -37,6 +39,7 @@ import java.util.Objects;
 public class BloodRequestServiceImpl implements BloodRequestService {
 
     private final BloodRequestRepository requestRepo;
+    private final NotificationWriter notifications;
     private final MatchRepository matchRepo;
     private final UserRepository userRepo;
     private final CitizenRepository citizenRepo;
@@ -166,7 +169,9 @@ public class BloodRequestServiceImpl implements BloodRequestService {
         r.setContactPhone(required(in.contactPhone(), 20));
 
         // Người tạo xem được đầy đủ thông tin (private view).
-        return view(requestRepo.saveAndFlush(r), true);
+        BloodRequest saved = requestRepo.saveAndFlush(r);
+        if (type != RequestCreatorType.CITIZEN) notifications.requestCreated(saved);
+        return view(saved, true);
     }
 
     // Nhóm: xem danh sách và chi tiết yêu cầu
@@ -268,9 +273,11 @@ public class BloodRequestServiceImpl implements BloodRequestService {
         for (Match m : matches) {
             if (BloodMatchingPolicy.active(m.getMatchStatus())) {
                 closeMatch(m, MatchStatus.CANCELLED, reason, t);
+                notifications.matchChanged(m);
             }
         }
         em.flush();
+        notifications.requestChanged(r);
         return view(r, true);
     }
 
@@ -345,7 +352,9 @@ public class BloodRequestServiceImpl implements BloodRequestService {
         m.setMatchStatus(MatchStatus.PENDING);
         m.setMatchDate(now());
         m.setNotes(MedicalWorkflowPolicy.text(notes, 2000));
-        return matchView(matchRepo.saveAndFlush(m));
+        Match saved = matchRepo.saveAndFlush(m);
+        notifications.matchCreated(saved);
+        return matchView(saved);
     }
 
     // Nhóm: xem, phản hồi và hủy match
@@ -409,6 +418,7 @@ public class BloodRequestServiceImpl implements BloodRequestService {
             closeMatch(m, MatchStatus.REJECTED, MedicalWorkflowPolicy.text(in.reason(), 2000), t);
         }
         em.flush();
+        notifications.matchChanged(m);
         return matchView(m);
     }
 
@@ -431,6 +441,7 @@ public class BloodRequestServiceImpl implements BloodRequestService {
         }
         closeMatch(m, MatchStatus.CANCELLED, required(in.reason(), 2000), now());
         em.flush();
+        notifications.matchChanged(m);
         return matchView(m);
     }
 

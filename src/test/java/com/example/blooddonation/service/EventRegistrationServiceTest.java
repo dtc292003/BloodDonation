@@ -101,6 +101,7 @@ class EventRegistrationServiceTest {
     @Mock
     private PermissionService permissionService;
 
+    @Mock NotificationWriter notifications;
     @InjectMocks
     private EventRegistrationServiceImpl registrationService;
 

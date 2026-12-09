@@ -70,6 +70,8 @@ class BloodRequestMatchIntegrationTest {
     }
     @Test void invitationScreenDonationAndTestCompleteRequest() throws Exception {
         int r=create(beneficiaryJwt,false,1);int m=invite(r,beneficiaryJwt);
+        assertEquals(1L,count("SELECT COUNT(*) FROM notification WHERE user_id=? AND reference_type='MATCH' AND reference_id=? AND notification_type='MATCH_INVITATION'",donor,m));
+        assertEquals(0L,count("SELECT COUNT(*) FROM notification WHERE user_id=? AND reference_type='MATCH' AND reference_id=? AND notification_type='MATCH_INVITATION'",beneficiary,m));
         mvc.perform(patch(MATCH+"/"+m+"/respond").header("Authorization",bearer(donorJwt)).contentType("application/json").content("{\"accept\":true}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.matchStatus").value("ACCEPTED"));
         assertEquals("OPEN",str("SELECT request_status FROM blood_request WHERE request_id=?",r));
@@ -80,6 +82,8 @@ class BloodRequestMatchIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.matchId").value(m));
         assertEquals("COMPLETED",str("SELECT match_status FROM blood_match WHERE match_id=?",m));
         assertEquals("FULFILLED",str("SELECT request_status FROM blood_request WHERE request_id=?",r));
+        assertEquals(1L,count("SELECT COUNT(*) FROM notification WHERE user_id=? AND reference_type='BLOOD_REQUEST' AND reference_id=? AND notification_type='REQUEST_STATUS'",beneficiary,r));
+        assertEquals(1L,count("SELECT COUNT(*) FROM notification WHERE user_id=? AND reference_type='DONATION_RECORD' AND reference_id=? AND notification_type='DONATION_STATUS'",donor,d));
         assertEquals("COOLDOWN",str("SELECT donor_status FROM donor_profile WHERE donor_profile_id=?",donorId));
         mvc.perform(get("/api/blood-tests/queue").header("Authorization",bearer(staffJwt))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.donation.donationId == "+d+")]").isNotEmpty());
@@ -87,7 +91,10 @@ class BloodRequestMatchIntegrationTest {
                         .content("{\"testBloodType\":\"O+\",\"hiv\":\"NEGATIVE\",\"hepatitisB\":\"NEGATIVE\",\"hepatitisC\":\"NEGATIVE\",\"syphilis\":\"NEGATIVE\",\"conclusion\":\"QUALIFIED\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.employeeId").value(employeeId));
         int t=integer("SELECT test_id FROM blood_test WHERE donation_id=?",d);
+        assertEquals(0L,count("SELECT COUNT(*) FROM notification WHERE reference_type='BLOOD_TEST' AND reference_id=?",t));
         mvc.perform(patch("/api/blood-tests/"+t+"/publish").header("Authorization",bearer(staffJwt))).andExpect(status().isOk());
+        assertEquals(1L,count("SELECT COUNT(*) FROM notification WHERE user_id=? AND reference_type='BLOOD_TEST' AND reference_id=? AND notification_type='BLOOD_TEST_PUBLISHED'",donor,t));
+        assertEquals(0L,count("SELECT COUNT(*) FROM notification WHERE user_id<>? AND reference_type='BLOOD_TEST' AND reference_id=?",donor,t));
         mvc.perform(get("/api/blood-tests/me").header("Authorization",bearer(donorJwt))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.testId == "+t+")]").isNotEmpty());
         mvc.perform(get("/api/blood-tests/me").header("Authorization",bearer(beneficiaryJwt))).andExpect(status().isOk())

@@ -62,6 +62,12 @@ public class SecurityConfig {
                         requestManagers
                 );
 
+        AuthorizationManager<RequestAuthorizationContext> contentManagers =
+                AuthorizationManagers.anyOf(
+                        AuthorityAuthorizationManager.<RequestAuthorizationContext>hasRole("MEDICAL"),
+                        permissions.require(PermissionCode.ADMIN_MANAGE_CONTENT)
+                );
+
         http
                 // CORS dùng cấu hình ở bean corsConfigurationSource bên dưới.
                 .cors(Customizer.withDefaults())
@@ -295,6 +301,23 @@ public class SecurityConfig {
                                 "/api/matches/{matchId}/cancel"
                         ).access(requestActors)
                         .requestMatchers("/api/blood-requests/**", "/api/matches/**").denyAll()
+
+                        // Module 07: /manage phải đứng trước đường dẫn /{id}.
+                        .requestMatchers(HttpMethod.GET, "/api/contents/manage", "/api/contents/manage/{id}")
+                        .access(contentManagers)
+                        .requestMatchers(HttpMethod.GET, "/api/contents", "/api/contents/{id}")
+                        .hasAnyRole("USER", "MEDICAL", "STAFF", "ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/contents").access(contentManagers)
+                        .requestMatchers(HttpMethod.PUT, "/api/contents/{id}").access(contentManagers)
+                        .requestMatchers(HttpMethod.PATCH, "/api/contents/{id}/publish").access(contentManagers)
+                        .requestMatchers(HttpMethod.PATCH, "/api/contents/{id}/hide")
+                        .access(permissions.require(PermissionCode.ADMIN_MANAGE_CONTENT))
+                        .requestMatchers("/api/contents/**").denyAll()
+                        .requestMatchers(HttpMethod.GET, "/api/notifications", "/api/notifications/unread-count")
+                        .hasAnyRole("USER", "MEDICAL", "STAFF", "ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/notifications/read-all", "/api/notifications/{id}/read")
+                        .hasAnyRole("USER", "MEDICAL", "STAFF", "ADMIN")
+                        .requestMatchers("/api/notifications/**").denyAll()
 
                         // Mặc định: mọi đường dẫn chưa được khai báo ở trên đều bị từ chối.
                         .anyRequest().denyAll()

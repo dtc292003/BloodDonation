@@ -33,6 +33,7 @@ class RegistrationReviewServiceTest {
     @Mock DonationCooldownService cooldownService;
     @Mock EntityManager entityManager;
     @Mock PermissionService permissionService;
+    @Mock NotificationWriter notifications;
     @InjectMocks EventRegistrationServiceImpl service;
 
     private static final int STAFF_USER = 50, EMPLOYEE = 12, UNIT = 4, EVENT = 1, REG = 10;

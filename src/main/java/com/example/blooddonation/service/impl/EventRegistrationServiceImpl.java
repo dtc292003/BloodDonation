@@ -1,5 +1,7 @@
 package com.example.blooddonation.service.impl;
 
+import com.example.blooddonation.service.NotificationWriter;
+
 import com.example.blooddonation.dto.CheckInRequest;
 import com.example.blooddonation.dto.ReviewEventRegistrationRequest;
 import com.example.blooddonation.security.AccountOperationalPolicy;
@@ -39,6 +41,7 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
     private static final ZoneId VN = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final EventRegistrationRepository registrationRepo;
+    private final NotificationWriter notifications;
     private final DonationEventRepository eventRepo;
     private final EventTimeSlotRepository slotRepo;
     private final DonorProfileRepository donorRepo;
@@ -290,7 +293,9 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
         registration.setReviewedByEmployee(staff);
         registration.setReviewedAt(now);
         registration.setReviewReason(reason);
-        return toResponse(registrationRepo.saveAndFlush(registration), false);
+        EventRegistration saved = registrationRepo.saveAndFlush(registration);
+        notifications.registrationReviewed(saved);
+        return toResponse(saved, false);
     }
 
     // =====================================================================

@@ -28,6 +28,7 @@ class MedicalWorkflowServiceTest {
     @Mock BloodTestRepository testRepo;
     @Mock DonationCooldownService cooldownService;
     @Mock EntityManager em;
+    @Mock NotificationWriter notifications;
     @InjectMocks MedicalWorkflowServiceImpl service;
     private User actor(RoleName name) {
         User u=new User(); u.setUserId(57); u.setUserStatus(UserStatus.ACTIVE); u.setEmailVerified(true);

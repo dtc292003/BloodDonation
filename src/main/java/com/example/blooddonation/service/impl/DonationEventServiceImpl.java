@@ -1,5 +1,7 @@
 package com.example.blooddonation.service.impl;
 
+import com.example.blooddonation.service.NotificationWriter;
+
 import com.example.blooddonation.dto.CreateDonationEventRequest;
 import com.example.blooddonation.dto.DonationEventResponse;
 import com.example.blooddonation.dto.UpdateDonationEventRequest;
@@ -43,6 +45,7 @@ public class DonationEventServiceImpl implements DonationEventService {
     private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final DonationEventRepository eventRepo;
+    private final NotificationWriter notifications;
     private final UserRepository userRepo;
     private final EventRegistrationRepository registrationRepo;
     private final EventTimeSlotRepository slotRepo;
@@ -200,6 +203,7 @@ public class DonationEventServiceImpl implements DonationEventService {
             registration.setCancelledAt(now);
             // Vô hiệu hóa QR khi hủy sự kiện.
             registration.setQrCodeToken(null);
+            notifications.eventCancelled(registration);
         }
 
         event.setEventStatus(EventStatus.CANCELLED);
