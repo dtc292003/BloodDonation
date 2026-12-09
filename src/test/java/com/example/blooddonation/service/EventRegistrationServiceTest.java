@@ -146,6 +146,10 @@ class EventRegistrationServiceTest {
 
         DonationEvent event = new DonationEvent();
         event.setEventId(EVENT_ID);
+        MedicalUnit unit = new MedicalUnit();
+        unit.setApprovalStatus(ApprovalStatus.APPROVED);
+        unit.setMedicalUnitStatus(MedicalUnitStatus.ACTIVE);
+        event.setMedicalUnit(unit);
         event.setEventName("Ngay hoi hien mau");
         event.setApprovalStatus(EventApprovalStatus.APPROVED);
         event.setEventStatus(EventStatus.OPEN);
@@ -160,6 +164,9 @@ class EventRegistrationServiceTest {
 
         EventTimeSlot slot = new EventTimeSlot();
         slot.setSlotId(SLOT_ID);
+        DonationLocation location = new DonationLocation();
+        location.setLocationStatus(LocationStatus.ACTIVE);
+        slot.setLocation(location);
         slot.setEvent(event);
         slot.setStartAt(
                 now.plusDays(2).plusHours(1)
@@ -802,5 +809,39 @@ class EventRegistrationServiceTest {
         assertEquals(java.util.Set.of(EventRegistrationStatus.PENDING,
                         EventRegistrationStatus.APPROVED, EventRegistrationStatus.CHECKED_IN),
                 EventRegistrationStatus.OCCUPYING_STATUSES);
+    }
+    @Test
+    void inactiveOrganizingUnitBlocksDirectRegistration() {
+        mockAuthenticatedUser();
+        LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        DonationEvent event = new DonationEvent();
+        event.setEventId(EVENT_ID);
+        event.setApprovalStatus(EventApprovalStatus.APPROVED);
+        event.setEventStatus(EventStatus.OPEN);
+        event.setStartDateTime(now.plusDays(2));
+        event.setEndDateTime(now.plusDays(2).plusHours(3));
+        event.setRegistrationDeadline(now.plusDays(1));
+        MedicalUnit unit = new MedicalUnit();
+        unit.setApprovalStatus(ApprovalStatus.APPROVED);
+        unit.setMedicalUnitStatus(MedicalUnitStatus.INACTIVE);
+        event.setMedicalUnit(unit);
+        when(eventRepo.findByIdForUpdate(EVENT_ID)).thenReturn(Optional.of(event));
+        var exception = assertThrows(ResponseStatusException.class,
+                () -> registrationService.register(new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID)));
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        assertEquals("Đơn vị tổ chức sự kiện không hoạt động", exception.getReason());
+        verifyNoInteractions(slotRepo, citizenRepo, donorRepo, healthRepo, cooldownService, registrationRepo);
+    }
+
+    @Test
+    void inactiveLocationBlocksDirectRegistration() {
+        mockAuthenticatedUser();
+        EventTimeSlot slot = mockValidEventAndSlot();
+        slot.getLocation().setLocationStatus(LocationStatus.INACTIVE);
+        var exception = assertThrows(ResponseStatusException.class,
+                () -> registrationService.register(new CreateEventRegistrationRequest(EVENT_ID, SLOT_ID)));
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        assertEquals("Địa điểm hiến máu không hoạt động", exception.getReason());
+        verifyNoInteractions(citizenRepo, donorRepo, healthRepo, cooldownService, registrationRepo);
     }
 }

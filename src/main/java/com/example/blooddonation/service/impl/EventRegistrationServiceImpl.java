@@ -398,6 +398,9 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
                 || !now.isBefore(event.getRegistrationDeadline())) {
             throw error(HttpStatus.CONFLICT, "Sự kiện đã đóng đăng ký");
         }
+        if (event.getMedicalUnit() == null || !event.getMedicalUnit().isOperational()) {
+            throw error(HttpStatus.CONFLICT, "Đơn vị tổ chức sự kiện không hoạt động");
+        }
     }
 
     private void validateSlot(EventTimeSlot slot, DonationEvent event, LocalDateTime now) {
@@ -412,6 +415,9 @@ public class EventRegistrationServiceImpl implements EventRegistrationService {
                 || slot.getStartAt().isBefore(event.getStartDateTime())
                 || slot.getEndAt().isAfter(event.getEndDateTime())) {
             throw error(HttpStatus.CONFLICT, "Thời gian khung giờ không hợp lệ");
+        }
+        if (slot.getLocation() == null || slot.getLocation().getLocationStatus() != LocationStatus.ACTIVE) {
+            throw error(HttpStatus.CONFLICT, "Địa điểm hiến máu không hoạt động");
         }
     }
 

@@ -1,9 +1,15 @@
 package com.example.blooddonation.config;
 
 import jakarta.servlet.DispatcherType;
+import com.example.blooddonation.enums.PermissionCode;
+import com.example.blooddonation.security.PermissionAuthorization;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManagers;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -22,7 +28,12 @@ import java.util.List;
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http,
+                                                   PermissionAuthorization permissions) throws Exception {
+        AuthorizationManager<RequestAuthorizationContext> eventManagers =
+                AuthorizationManagers.anyOf(
+                        AuthorityAuthorizationManager.<RequestAuthorizationContext>hasRole("MEDICAL"),
+                        permissions.require(PermissionCode.STAFF_MANAGE_EVENTS));
         http
                 .cors(Customizer.withDefaults())
                 .csrf(AbstractHttpConfigurer::disable)
@@ -54,49 +65,104 @@ public class SecurityConfig {
                                 "/api/auth/change-temporary-password"
                         ).permitAll()
 
-                        // ROLE
+                        // ROLE - danh mục quản trị tài khoản
                         .requestMatchers(HttpMethod.GET,
-                                "/api/roles",
-                                "/api/roles/{id}"
-                        ).hasRole("ADMIN")
+                                "/api/roles", "/api/roles/{id}"
+                        ).access(permissions.require(PermissionCode.ADMIN_MANAGE_USERS))
                         .requestMatchers("/api/roles/**").denyAll()
 
                         // USER - ADMIN MANAGEMENT
-                        .requestMatchers(HttpMethod.GET,
-                                "/api/users",
-                                "/api/users/search"
-                        ).hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.PATCH,
-                                "/api/users/{id}/status"
-                        ).hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/users", "/api/users/search")
+                        .access(permissions.require(PermissionCode.ADMIN_MANAGE_USERS))
+                        .requestMatchers(HttpMethod.PATCH, "/api/users/{id}/status")
+                        .access(permissions.require(PermissionCode.ADMIN_MANAGE_USERS))
 
-                        // USER - VIEW PROFILE
+                        // USER - SELF OR AUTHORIZED ADMIN
                         .requestMatchers(HttpMethod.GET, "/api/users/{id}")
-                        .access(new WebExpressionAuthorizationManager(
-                                "isAuthenticated() and (hasRole('ADMIN') or #id == authentication.name)"))
-
-                        // USER - UPDATE OWN PROFILE
+                        .access(permissions.ownerOr(PermissionCode.ADMIN_MANAGE_USERS))
                         .requestMatchers(HttpMethod.PUT, "/api/users/{id}")
                         .access(new WebExpressionAuthorizationManager(
                                 "isAuthenticated() and #id == authentication.name"))
                         .requestMatchers("/api/users/**").denyAll()
 
-                        // MEDICAL UNIT
+                        // MEDICAL UNIT + PRIVATE DOCUMENTS
                         .requestMatchers(HttpMethod.GET,
-                                "/api/medical-units/pending",
-                                "/api/medical-units/{id}"
-                        ).hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.PATCH,
-                                "/api/medical-units/{id}/approval"
-                        ).hasRole("ADMIN")
-
-                        // MEDICAL VERIFICATION DOCUMENT - Module 02.2
-                        .requestMatchers(HttpMethod.GET,
+                                "/api/medical-units/pending", "/api/medical-units/{id}",
                                 "/api/medical-units/{id}/documents",
                                 "/api/medical-units/documents/{key}/file"
-                        ).hasRole("ADMIN")
-
+                        ).access(permissions.require(PermissionCode.ADMIN_REVIEW_MEDICAL_UNITS))
+                        .requestMatchers(HttpMethod.PATCH, "/api/medical-units/{id}/approval")
+                        .access(permissions.require(PermissionCode.ADMIN_REVIEW_MEDICAL_UNITS))
                         .requestMatchers("/api/medical-units/**").denyAll()
+
+                        // PERMISSION - SELF
+                        .requestMatchers(HttpMethod.GET, "/api/permissions/me").authenticated()
+
+                        // PERMISSION - ADMIN DELEGATION
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/permissions/admin", "/api/permissions/admins/{userId}"
+                        ).access(permissions.require(PermissionCode.ADMIN_MANAGE_ADMIN_PERMISSIONS))
+                        .requestMatchers(HttpMethod.PUT, "/api/permissions/admins/{userId}/{code}")
+                        .access(permissions.require(PermissionCode.ADMIN_MANAGE_ADMIN_PERMISSIONS))
+                        .requestMatchers(HttpMethod.DELETE, "/api/permissions/admins/{userId}/{code}")
+                        .access(permissions.require(PermissionCode.ADMIN_MANAGE_ADMIN_PERMISSIONS))
+
+                        // STAFF MANAGEMENT - Module 02.5; scope enforced in service.
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/employees", "/api/employees/{id}",
+                                "/api/employees/{id}/permissions", "/api/permissions/staff"
+                        ).hasRole("MEDICAL")
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/employees", "/api/employees/{id}/temporary-password"
+                        ).hasRole("MEDICAL")
+                        .requestMatchers(HttpMethod.PUT,
+                                "/api/employees/{id}", "/api/employees/{id}/permissions"
+                        ).hasRole("MEDICAL")
+                        .requestMatchers(HttpMethod.PATCH,
+                                "/api/employees/{id}/status"
+                        ).hasRole("MEDICAL")
+                        .requestMatchers("/api/employees/**", "/api/permissions/**").denyAll()
+                        // DONOR PROFILE - Module 03.1: chỉ hồ sơ chính chủ USER.
+                        .requestMatchers(HttpMethod.POST, "/api/donor-profiles").hasRole("USER")
+                        .requestMatchers(HttpMethod.GET, "/api/donor-profiles/me").hasRole("USER")
+                        .requestMatchers(HttpMethod.PATCH, "/api/donor-profiles/me").hasRole("USER")
+                        .requestMatchers("/api/donor-profiles/**").denyAll()
+                        // Module 04: narrow HTTP method + path matches before fallback.
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/donation_events/available",
+                                "/api/donation_events/available/{eventId}")
+                        .hasRole("USER")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/donation_events/my-events", "/api/donation_events/{eventId}",
+                                "/api/donation-locations", "/api/event-time-slots/event/{eventId}")
+                        .access(eventManagers)
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/donation_events", "/api/event-time-slots")
+                        .access(eventManagers)
+                        .requestMatchers(HttpMethod.PATCH,
+                                "/api/donation_events/{eventId}", "/api/donation_events/{eventId}/cancel",
+                                "/api/event-time-slots/{slotId}", "/api/event-time-slots/{slotId}/open",
+                                "/api/event-time-slots/{slotId}/close")
+                        .access(eventManagers)
+                        .requestMatchers(HttpMethod.GET, "/api/admin/donation-events/pending")
+                        .access(permissions.require(PermissionCode.ADMIN_REVIEW_EVENTS))
+                        .requestMatchers(HttpMethod.PATCH,
+                                "/api/admin/donation-events/{eventId}/approve",
+                                "/api/admin/donation-events/{eventId}/reject")
+                        .access(permissions.require(PermissionCode.ADMIN_REVIEW_EVENTS))
+                        .requestMatchers(HttpMethod.POST, "/api/event-registrations").hasRole("USER")
+                        .requestMatchers(HttpMethod.GET, "/api/event-registrations/me").hasRole("USER")
+                        .requestMatchers(HttpMethod.PATCH, "/api/event-registrations/{registrationId}/cancel")
+                        .hasRole("USER")
+                        .requestMatchers(HttpMethod.GET, "/api/event-registrations/events/{eventId}")
+                        .access(permissions.require(PermissionCode.STAFF_REVIEW_REGISTRATIONS))
+                        .requestMatchers(HttpMethod.PATCH, "/api/event-registrations/{registrationId}/review")
+                        .access(permissions.require(PermissionCode.STAFF_REVIEW_REGISTRATIONS))
+                        .requestMatchers(HttpMethod.POST, "/api/event-registrations/check-in")
+                        .access(permissions.require(PermissionCode.STAFF_CHECK_IN))
+                        .requestMatchers("/api/donation_events/**", "/api/donation-locations/**",
+                                "/api/admin/donation-events/**", "/api/event-time-slots/**",
+                                "/api/event-registrations/**").denyAll()
                         .anyRequest().denyAll()
                 )
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt ->
