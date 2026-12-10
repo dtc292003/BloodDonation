@@ -320,6 +320,12 @@ public class SecurityConfig {
                         .requestMatchers("/api/notifications/**").denyAll()
 
                         // Mặc định: mọi đường dẫn chưa được khai báo ở trên đều bị từ chối.
+                        // Module 09: read-only reports; service verifies scope.
+                        .requestMatchers(HttpMethod.GET, "/api/reports/admin/dashboard")
+                        .access(permissions.require(PermissionCode.ADMIN_VIEW_REPORTS))
+                        .requestMatchers(HttpMethod.GET, "/api/reports/medical/dashboard").hasRole("MEDICAL")
+                        .requestMatchers("/api/reports/**").denyAll()
+
                         .anyRequest().denyAll()
                 )
                 // Xác thực bằng JWT; role lấy từ claim "role" qua jwtAuthenticationConverter.
